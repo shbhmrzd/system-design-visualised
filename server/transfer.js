@@ -6,8 +6,9 @@ export function changesBetween(before, after) {
   const changes = []
   for (const [table, rows] of Object.entries(after)) {
     const key = keys[table]
+    const priorRows = new Map(before[table]?.map((r) => [r[key], r]))
     for (const row of rows) {
-      const previous = before[table]?.find((r) => r[key] === row[key])
+      const previous = priorRows.get(row[key])
       const fields = Object.keys(row).filter((k) => !previous || row[k] !== previous[k])
       if (fields.length) changes.push({ table, key, id: row[key], previous, row, fields })
     }
@@ -21,8 +22,9 @@ export async function capture(s, { from, to, action, payload, notice }) {
   const snapshot = await s.lab.snapshot(s)
   const previous = s.lastSnapshot
   const locks = []
+  const priorOwners = new Map(previous?.tables.Jobs.map((j) => [j.id, j.worker]))
   for (const job of snapshot.tables.Jobs) {
-    const prior = previous?.tables.Jobs.find((j) => j.id === job.id)?.worker ?? null
+    const prior = priorOwners.get(job.id) ?? null
     if (prior !== job.worker) locks.push({ id: job.id, before: prior, after: job.worker })
   }
   const last = s.frames.at(-1)
@@ -43,6 +45,7 @@ export async function capture(s, { from, to, action, payload, notice }) {
     changes,
     locks,
     stats: snapshot.stats,
+    workers: snapshot.workers,
   })
   s.lastSnapshot = snapshot
 }

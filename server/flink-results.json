@@ -1,0 +1,5 @@
+{
+  "events": [{"second": 2, "amount": 40}, {"second": 8, "amount": 20}, {"watermark": 10}, {"second": 6, "amount": 15}, {"watermark": 16}, {"second": 9, "amount": 5}],
+  "strict": {"grace": 0, "totals": [60], "lateIds": [4, 6]},
+  "grace": {"grace": 5, "totals": [60, 75], "lateIds": [6]}
+}

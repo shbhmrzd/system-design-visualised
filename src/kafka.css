@@ -1,0 +1,412 @@
+.hot-modes {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  background: #f1f2f7;
+  border-radius: 10px;
+}
+.hot-modes a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--sub);
+  padding: 8px 14px;
+  border-radius: 7px;
+}
+.hot-modes a[aria-current] {
+  background: #fff;
+  color: var(--purple);
+  box-shadow: 0 1px 4px #33304b18;
+}
+.hot-modes svg {
+  width: 16px;
+  height: 16px;
+}
+.kafka-lab,
+.kafka-placeholder {
+  font-size: 13px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.kafka-placeholder {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  padding: 32px;
+  color: var(--sub);
+}
+.kafka-placeholder svg {
+  color: var(--purple);
+}
+.kafka-placeholder h2 {
+  color: var(--ink);
+  font-size: 19px;
+}
+.kafka-placeholder code {
+  padding: 12px;
+  background: #f2f3f9;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.broker-toolbar,
+.broker-heading,
+.offset-key,
+.offset-key span,
+.consumer-item,
+.consumer-item b,
+.group-event,
+.broker-owner,
+.broker-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.broker-toolbar,
+.broker-heading {
+  flex-wrap: wrap;
+}
+.broker-toolbar {
+  padding: 15px 21px;
+  border-bottom: 1px solid var(--line);
+}
+.broker-toolbar label {
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 560;
+  margin-left: 4px;
+}
+.broker-toolbar input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--purple);
+  margin: 0;
+}
+.broker-toolbar > span,
+.group-history .broker-heading > span {
+  color: var(--sub);
+  font-size: 12px;
+}
+.broker-reset,
+.consumer-group .broker-heading button,
+.offset-key,
+.group-history .broker-heading span {
+  margin-left: auto;
+}
+.broker-logs,
+.consumer-group {
+  padding: 20px 22px;
+}
+.broker-heading b {
+  font-weight: 630;
+  font-size: 14px;
+}
+.broker-heading code {
+  font-size: 12.5px;
+  font-weight: 550;
+  background: #f1f2f7;
+  color: #474f64;
+  padding: 4px 7px;
+  border-radius: 5px;
+}
+.offset-key {
+  color: var(--sub);
+  gap: 15px;
+  font-size: 12px;
+}
+.offset-key span {
+  gap: 5px;
+}
+.offset-key span:before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: #16af93;
+}
+.offset-key span + span:before {
+  background: #f3a43e;
+}
+.broker-columns {
+  width: 100%;
+  display: grid;
+  align-items: center;
+  text-align: right;
+  grid-template-columns: 74px minmax(0, 1fr) repeat(3, 65px) 75px 18px;
+  gap: 10px;
+  min-height: 43px;
+}
+.broker-labels {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--sub);
+  min-height: 34px;
+}
+.broker-columns > :is(:first-child, :nth-child(2)) {
+  text-align: left;
+}
+.partition-row {
+  border-top: 1px solid #eef0f6;
+  font-size: 13px;
+}
+.partition-row[aria-expanded='true'],
+.partition-row:hover {
+  color: var(--purple);
+  background: #faf9ff;
+}
+.partition-row[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+.partition-row > svg {
+  width: 15px;
+  color: var(--sub);
+}
+.partition-row strong {
+  color: #985507;
+}
+.offset-track {
+  height: 14px;
+  background: #f0f2f8;
+  border-radius: 5px;
+  overflow: hidden;
+  display: flex;
+}
+.offset-track i {
+  height: 100%;
+  background: #16af93;
+  transition: width 0.42s ease;
+}
+.offset-track i + i {
+  background: repeating-linear-gradient(115deg, #f3a43e 0 6px, #fbb657 6px 9px);
+}
+.broker-owner {
+  justify-content: flex-end;
+  font-weight: 620;
+  gap: 5px;
+}
+.broker-owner svg,
+.consumer-item svg {
+  width: 15px;
+  height: 15px;
+}
+.offset-detail,
+.broker-lesson {
+  padding: 14px 18px;
+  background: #f7f6ff;
+  line-height: 1.6;
+}
+.offset-detail {
+  border-radius: 9px;
+  margin-top: 8px;
+}
+.offset-detail p,
+.broker-lesson p {
+  color: #545e77;
+  margin-top: 3px;
+}
+.consumer-group {
+  border-top: 1px solid var(--line);
+  background:
+    radial-gradient(circle, #e1e3ec 0.85px, transparent 1.05px) center/18px 18px,
+    #fcfcff;
+}
+.consumer-group .btn {
+  height: 33px;
+  font-size: 13px;
+}
+.group-state {
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: #fff2dc;
+  color: #8d5109;
+  font-size: 12px;
+  font-weight: 570;
+}
+.group-state.Stable {
+  background: #dff6ee;
+  color: #086652;
+}
+.consumer-pool {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 10px;
+  margin-top: 13px;
+}
+.consumer-item {
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 3px #38436a06;
+  background: #fff;
+  border-radius: 10px;
+  padding: 12px;
+  min-height: 52px;
+}
+.consumer-item b {
+  gap: 5px;
+  color: var(--member);
+}
+.consumer-item span {
+  font-size: 12px;
+  font-weight: 530;
+}
+.consumer-item button {
+  margin-left: auto;
+  font-size: 12px;
+  color: #ae3743;
+  gap: 5px;
+  min-height: 26px;
+}
+.consumer-item button:hover {
+  color: #881521;
+}
+.consumer-item.stopped {
+  background: #fff4f3;
+  border-color: #f1c7c7;
+  color: #a6293c;
+}
+.broker-lesson {
+  border-top: 1px solid #e8e5fb;
+  padding: 16px 22px;
+}
+.broker-lesson b {
+  font-size: 14px;
+}
+.group-history {
+  margin-top: 20px;
+}
+.group-history .broker-heading {
+  padding: 15px 22px;
+}
+.group-event {
+  border-top: 1px solid var(--line);
+  padding: 12px 22px;
+  line-height: 1.5;
+  color: #404a64;
+  font-size: 12.5px;
+}
+.group-event svg {
+  width: 15px;
+  height: 15px;
+  color: var(--purple);
+}
+.group-event time {
+  min-width: 90px;
+  font-size: 12px;
+  color: var(--sub);
+}
+@media (max-width: 760px) {
+  .broker-logs,
+  .consumer-group,
+  .broker-lesson,
+  .group-event,
+  .group-history .broker-heading,
+  .broker-toolbar,
+  .kafka-placeholder {
+    padding: 13px;
+  }
+  .broker-heading {
+    gap: 8px;
+  }
+  .broker-toolbar {
+    gap: 9px;
+  }
+  .broker-toolbar .btn,
+  .consumer-group .btn {
+    height: 32px;
+    font-size: 12px;
+    padding-inline: 9px;
+    gap: 4px;
+  }
+  .broker-toolbar label {
+    font-size: 12px;
+    margin: 0;
+  }
+  .broker-toolbar > span {
+    order: 3;
+    width: 60%;
+  }
+  .broker-reset {
+    order: 4;
+  }
+  .offset-key {
+    width: 100%;
+  }
+  .broker-columns {
+    grid-template-columns: 30px 1fr 34px 47px 29px 39px 13px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .broker-labels {
+    font-size: 10.5px;
+    margin-top: 5px;
+  }
+  .broker-labels span:first-child {
+    font-size: 0;
+  }
+  .broker-labels span:first-child:before {
+    content: 'Part.';
+    font-size: 10px;
+  }
+  .broker-owner {
+    gap: 2px;
+  }
+  .broker-owner svg {
+    width: 11px;
+  }
+  .broker-lesson,
+  .offset-detail,
+  .group-event {
+    font-size: 12px;
+  }
+  .group-event {
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .group-event time {
+    min-width: 74px;
+    font-size: 10px;
+  }
+  .consumer-pool {
+    gap: 6px;
+  }
+  .consumer-item {
+    min-height: 38px;
+    padding: 6px 11px;
+  }
+  .consumer-group .broker-heading button {
+    margin-left: 0;
+  }
+  .consumer-group .broker-heading b {
+    margin-right: auto;
+  }
+  .offset-track {
+    height: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .offset-track i {
+    transition: none;
+  }
+}
+
+.last-assignment {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  font-weight: 570;
+  line-height: 1.6;
+  color: #4f3ca9;
+}
+.last-assignment span {
+  color: var(--sub);
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .last-assignment {
+    animation: reveal-result 0.35s both;
+  }
+}
