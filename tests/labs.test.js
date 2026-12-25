@@ -50,6 +50,10 @@ test('rollback leaves no partial orders or jobs', async () => {
 
 test('retry backoff, early poll and final outcome', async () => {
   const steps = await play('outbox', 'retry')
+  assert.equal(steps[4].frames[0].action, 'Rejected')
+  assert.equal(steps[4].frames[0].tables.Jobs[0].status, 'locked')
+  assert.equal(steps[4].frames[0].end, 0)
+  assert.equal(steps[4].frames[1].changes[0].row.status, 'retry')
   assert.equal(steps[4].tables.Jobs[0].next_retry, 't+1s')
   assert.equal(steps[6].tables.Jobs[0].next_retry, 't+3s')
   for (const i of [4, 6]) assert.equal(steps[i].trace.at(-1).rowCount, 0)
@@ -158,5 +162,62 @@ test('each outbox step explains what to look for next or sums up the outcome', (
       scenario,
     )
     assert.ok(steps.at(-1).takeaway, scenario)
+  }
+})
+
+test('checkout handoffs carry query results and distinguish row changes from locks', async () => {
+  const steps = await play('outbox', 'recovery')
+  const [write, crash, claim, send, ack, reserve] = steps.map((s) => s.frames[0])
+  assert.deepEqual(
+    write.changes.map((c) => [c.table, c.id]),
+    [
+      ['orders', 1042],
+      ['jobs', 1],
+    ],
+  )
+  assert.deepEqual(crash.changes, [])
+  assert.deepEqual(claim.changes, [])
+  assert.deepEqual(claim.locks, [{ id: 1, before: null, after: 'Worker 1' }])
+  assert.equal(send.payload.order_id, 1042)
+  assert.equal(send.payload.event_type, 'order.created')
+  assert.deepEqual(send.changes[0].row, steps[3].tables.Messages[0])
+  assert.equal(ack.changes[0].previous.status, 'pending')
+  assert.equal(ack.changes[0].row.status, 'sent')
+  assert.deepEqual(ack.locks, [{ id: 1, before: 'Worker 1', after: null }])
+  assert.equal(reserve.changes[0].row.pairs, 1)
+})
+
+test('interleaved publications and acknowledgments have separate database snapshots', async () => {
+  const steps = await play('outbox', 'duplicate')
+  assert.equal(steps[3].frames[0].tables.Messages.length, 1)
+  assert.equal(steps[3].frames[0].tables.Jobs[1].status, 'locked')
+  assert.equal(steps[3].frames[1].tables.Jobs[1].status, 'sent')
+  assert.deepEqual(
+    steps[3].frames.map((f) => [f.from, f.to, f.changes[0].table]),
+    [
+      ['Worker 2', 'Message broker', 'messages'],
+      ['Worker 2', 'PostgreSQL', 'jobs'],
+      ['Worker 3', 'Message broker', 'messages'],
+      ['Worker 3', 'PostgreSQL', 'jobs'],
+    ],
+  )
+  assert.deepEqual(
+    steps.at(-1).frames.map((f) => f.changes.length),
+    [1, 0],
+  )
+  assert.deepEqual(steps[5].frames[0].locks, [{ id: 1, before: 'Worker 1', after: null }])
+})
+
+test('frames cover every statement exactly once across all outbox scenarios', async () => {
+  for (const scenario of Object.keys(new Run('outbox').lab.scenarios)) {
+    const steps = await play('outbox', scenario)
+    for (const step of steps) {
+      assert.deepEqual(
+        step.frames.flatMap((f) => step.trace.slice(f.start, f.end)),
+        step.trace,
+      )
+      assert.deepEqual(step.frames.at(-1).stats, step.stats)
+      if (scenario === 'rollback') assert.ok(step.frames.every((f) => !f.changes.length))
+    }
   }
 })

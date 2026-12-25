@@ -1,0 +1,487 @@
+/* The marker travels between station centres. It stays over its recipient. */
+.moving {
+  --art: clamp(72px, 6.5vw, 98px);
+  padding: 39px 1.5% 19px;
+}
+.moving .device strong {
+  margin-top: 9px;
+}
+.moving .device.source strong,
+.moving .device.target strong {
+  color: var(--purple);
+}
+.moving .device.source .illustration {
+  animation: send 650ms ease-out both;
+}
+.moving .device.target .illustration {
+  animation: receive 0.65s 1.14s ease-out both;
+}
+.moving .device.stopped .illustration {
+  animation: disconnected 0.65s ease-out both;
+}
+.moving .device.stopped strong {
+  color: #bb3841;
+}
+.packet {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  top: -19px;
+  left: var(--end);
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 12px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  background: var(--purple);
+  color: white;
+  font:
+    600 11px/1.25 Inter,
+    sans-serif;
+  box-shadow: 0 2px 6px #462bd82e;
+  animation: transport 1.5s cubic-bezier(0.45, 0.05, 0.35, 0.98) both;
+}
+.packet > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px #ffffff36;
+}
+.packet.rejected {
+  background: #b83d42;
+}
+.packet.interrupted {
+  background: #bd3c44;
+  animation: disconnected 0.7s ease-out;
+}
+@keyframes transport {
+  0% {
+    left: 50%;
+    transform: translate(-50%, 20%) scale(0.5);
+    opacity: 0.3;
+  }
+  15% {
+    left: 50%;
+    transform: translate(-50%, -50%);
+    opacity: 1;
+  }
+  50% {
+    transform: translate(-50%, 65%);
+  }
+  90%,
+  100% {
+    left: var(--end);
+    transform: translate(-50%, -50%);
+  }
+}
+@keyframes send {
+  40% {
+    transform: translateY(-6px);
+  }
+}
+@keyframes receive {
+  40% {
+    transform: scale(1.08);
+    filter: drop-shadow(0 4px 9px #927bff9e);
+  }
+}
+@keyframes disconnected {
+  35% {
+    translate: -3px;
+  }
+  65% {
+    translate: 3px;
+  }
+  100% {
+    filter: grayscale(0.6);
+  }
+}
+.transfer[data-paused='true'] * {
+  animation-play-state: paused !important;
+}
+.handoff,
+.route,
+.animation-controls,
+.data-values,
+.data-values span,
+.evidence h4,
+.delta > div,
+.diff-fields span,
+.lock-note {
+  display: flex;
+  align-items: center;
+}
+.handoff {
+  gap: 12px;
+  padding: 11px 17px;
+  border-block: 1px solid var(--line);
+  background: #fafaff;
+  flex-wrap: wrap;
+}
+.route {
+  gap: 8px;
+  font-size: 13px;
+  letter-spacing: -0.18px;
+}
+.route b {
+  font-weight: 640;
+}
+.route svg {
+  width: 17px;
+  height: 17px;
+  color: var(--purple);
+}
+.failed {
+  color: #af3546;
+  font-size: 12px;
+}
+.data-values {
+  gap: 5px 12px;
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 160px;
+}
+.data-values span,
+.diff-fields > span,
+.delta > div:first-child span,
+.bindings {
+  font:
+    11.5px/1.55 'SFMono-Regular',
+    Consolas,
+    'Liberation Mono',
+    monospace;
+}
+.data-values span {
+  gap: 5px;
+  color: #656b81;
+}
+.data-values strong {
+  font-weight: 550;
+  color: #593bc7;
+  background: #ede9ff;
+  padding: 2px 5px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.animation-controls {
+  margin-left: auto;
+  color: #50586b;
+  gap: 2px;
+}
+.handoff-label {
+  font-size: 11px;
+  color: #686d85;
+  margin-right: 2px;
+}
+.no-query {
+  color: #d6dcee;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.animation-controls button {
+  height: 28px;
+  width: 28px;
+  border-radius: 6px;
+}
+.animation-controls button:hover {
+  background: #efeaff;
+}
+.animation-controls small {
+  font-size: 12px;
+  font-weight: 550;
+}
+.animation-controls svg {
+  width: 16px;
+  height: 16px;
+}
+.evidence {
+  display: grid;
+  grid-template-columns: 1.04fr 1fr;
+}
+.evidence section {
+  padding: 15px 18px 16px;
+  min-width: 0;
+}
+.evidence h4 {
+  font-size: 13px;
+  font-weight: 600;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+.evidence h4 svg,
+.lock-note svg {
+  width: 16px;
+  height: 16px;
+}
+.evidence h4 small {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 490;
+  color: #687287;
+  white-space: nowrap;
+}
+.executed {
+  color: white;
+  background: #202339;
+}
+.executed h4 svg {
+  color: #b3a9ff;
+}
+.executed h4 small {
+  color: #babfd9;
+}
+.executed pre {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  line-height: 1.55;
+  border-radius: 0;
+  font-size: 12px;
+  tab-size: 2;
+}
+.executed pre span {
+  color: #c9afff;
+}
+.executed pre span.literal {
+  color: #83e4c8;
+}
+.statement + .statement {
+  margin-top: 4px;
+}
+.statement {
+  border-left: 2px solid #464962;
+  padding-left: 10px;
+  animation: execute 0.6s var(--at) both;
+}
+@keyframes execute {
+  0% {
+    border-color: #464962;
+  }
+  45% {
+    border-color: #b6a5ff;
+    background: #33354f;
+  }
+  100% {
+    border-color: #7163bb;
+  }
+}
+.bindings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: #bfc7eb;
+  margin: 5px 0 4px;
+}
+.statement-error {
+  display: block;
+  font-size: 12px;
+  color: #ffb6b0;
+}
+.changes h4 svg {
+  color: var(--purple);
+}
+.diff-list,
+.query-list {
+  max-height: 194px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.diff-list {
+  display: grid;
+  gap: 10px;
+}
+.delta > div:first-child {
+  gap: 8px;
+  font-size: 13px;
+}
+.delta b {
+  color: #0d785b;
+  background: #ddf7ec;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  letter-spacing: 0.33px;
+}
+.delta b.edit {
+  background: #e6f1ff;
+  color: #27518d;
+}
+.delta strong {
+  font-weight: 620;
+}
+.delta > div:first-child span {
+  color: #535e76;
+}
+.delta + .delta {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.diff-fields {
+  flex-wrap: wrap;
+  gap: 3px 13px;
+  margin-top: 5px;
+  color: #6a7285;
+}
+.diff-fields > span {
+  gap: 5px;
+}
+.diff-fields del {
+  text-decoration: none;
+  color: #a44241;
+  background: #ffe9e7;
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.diff-fields ins {
+  text-decoration: none;
+  color: #096e58;
+  background: #e1f8ef;
+  border-radius: 3px;
+  padding: 0 4px;
+  animation: changed 0.9s var(--result) both;
+}
+@keyframes changed {
+  0% {
+    color: #25334a;
+    background: #f2f3f9;
+  }
+  30% {
+    background: #99f0c9;
+  }
+  100% {
+    background: #e1f8ef;
+  }
+}
+.lock-note,
+.diff-list p {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #515a71;
+}
+.lock-note {
+  gap: 8px;
+  color: #463596;
+  background: #f3f1ff;
+  border-radius: 7px;
+  padding: 9px 11px;
+  animation: highlightLock 0.9s var(--result) both;
+}
+@keyframes highlightLock {
+  0% {
+    background: #f5f6fa;
+  }
+  30% {
+    background: #e1dafa;
+  }
+}
+.stage:has(.transfer) .step {
+  padding-block: 13px;
+}
+.stage:has(.transfer) .toolbar {
+  padding-block: 12px;
+}
+@media (max-width: 1250px) {
+  .handoff-label {
+    display: none;
+  }
+}
+@media (min-width: 721px) and (max-width: 1150px) {
+  .data-values {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .handoff {
+    gap: 4px;
+  }
+  .moving .device strong {
+    font-size: 13px;
+  }
+  .evidence section {
+    padding: 12px;
+  }
+}
+@media (max-width: 720px) {
+  .moving {
+    --art: clamp(44px, 11.8vw, 76px);
+    padding: 33px 0 9px;
+  }
+  .packet {
+    font-size: 9px;
+    padding: 3px 6px;
+    top: -14px;
+  }
+  .handoff {
+    gap: 4px 6px;
+    padding: 7px 11px;
+  }
+  .route {
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .route svg {
+    width: 12px;
+  }
+  .data-values {
+    order: 3;
+    flex-basis: 100%;
+    gap: 3px 9px;
+  }
+  .data-values span,
+  .diff-fields > span,
+  .bindings {
+    font-size: 10.5px;
+  }
+  .data-values span {
+    min-width: 0;
+  }
+  .data-values strong {
+    min-width: 0;
+  }
+  .animation-controls button {
+    width: 23px;
+    height: 24px;
+  }
+  .animation-controls small {
+    font-size: 10px;
+  }
+  .animation-controls svg {
+    width: 14px;
+  }
+  .evidence {
+    grid-template-columns: 1fr;
+  }
+  .evidence section {
+    padding: 11px 13px;
+  }
+  .evidence h4 {
+    margin-bottom: 7px;
+    font-size: 12px;
+  }
+  .evidence h4 small {
+    font-size: 10.5px;
+  }
+  .executed pre {
+    font-size: 11px;
+    line-height: 1.45;
+  }
+  .query-list,
+  .diff-list {
+    max-height: 155px;
+  }
+  .diff-list {
+    gap: 6px;
+  }
+  .delta + .delta {
+    padding-top: 6px;
+  }
+  .moving .device strong {
+    margin-top: 5px;
+  }
+  .stage:has(.transfer) .step {
+    gap: 7px;
+  }
+}

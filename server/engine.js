@@ -87,6 +87,7 @@ export class Run {
     this.busy = true
     this.touched = Date.now()
     this.trace = []
+    this.frames = []
     try {
       if (!this.index) {
         this.reader = await this.connect('Inspector')
@@ -94,7 +95,7 @@ export class Run {
         await this.reader.query(this.lab.ddl)
       }
       await step.execute(this)
-      const data = await this.lab.snapshot(this)
+      const data = this.frames.length ? this.lastSnapshot : await this.lab.snapshot(this)
       return {
         id: this.id,
         index: ++this.index,
@@ -109,7 +110,9 @@ export class Run {
         active: step.active,
         trace: this.trace,
         time: this.time,
-        ...data,
+        tables: data.tables,
+        stats: data.stats,
+        frames: this.frames,
       }
     } finally {
       this.busy = false

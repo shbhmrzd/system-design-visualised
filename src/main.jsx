@@ -34,6 +34,7 @@ import { CheckoutStory, checkoutDiagram, Trace, componentRole, queryNote } from 
 import { labs, roadmap } from './labs'
 import { Illustration } from './Art'
 import './styles.css'
+import { Flow, usePlayback } from './Flow'
 
 const repo = 'https://github.com/shbhmrzd/system-design-visualised'
 const labKey = () =>
@@ -272,20 +273,22 @@ function Inspector({ state, history, open, tab, setTab, review, busy }) {
   )
 }
 
-function Sql({ sql }) {
+function Sql({ sql, compact = false }) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="sql">
-      <button
-        aria-label="Copy SQL"
-        onClick={async () => {
-          await navigator.clipboard.writeText(sql)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1400)
-        }}
-      >
-        {copied ? <Check /> : <Clipboard />}
-      </button>
+      {!compact && (
+        <button
+          aria-label="Copy SQL"
+          onClick={async () => {
+            await navigator.clipboard.writeText(sql)
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1400)
+          }}
+        >
+          {copied ? <Check /> : <Clipboard />}
+        </button>
+      )}
       <pre>
         {sql.split(/(\b[A-Z]{2,}\b|--[^\n]*|'[^']*'|\$\d+)/g).map((v, i) =>
           i % 2 ? (
@@ -511,11 +514,13 @@ function App() {
   const stage = useRef()
   function review(index) {
     play(false)
+    playback.resume()
     setCursor(index === latest.index ? null : index)
     stage.current.scrollIntoView({ block: 'start' })
   }
   function choose(scenario) {
     if (scenario !== state?.scenario || state?.index !== 1) start(scenario)
+    else playback.seek()
     stage.current.scrollIntoView({ block: 'start' })
   }
   const [panel, setPanel] = useState(null)
@@ -530,14 +535,23 @@ function App() {
   const sequence = useRef(0)
   const done = state && state.index === state.steps.length
 
+  const playback = usePlayback(state, playing, play, busy, next)
+  const frame = playback.frame
+  const snapshot = frame?.tables
+    ? { ...state, tables: frame.tables, stats: frame.stats, trace: state.trace.slice(0, frame.end) }
+    : state
+  const visibleHistory =
+    snapshot === state ? history : history.map((step) => (step === state ? snapshot : step))
+
   function open(kind, arg) {
-    play(false)
+    playback.pause()
     setPanel({ kind, arg })
     setMenu(false)
   }
   async function request(action, options, auto = false) {
     const token = ++sequence.current
     setBusy(true)
+    playback.resume()
     setError('')
     if (action === 'start') {
       setCursor(null)
@@ -573,6 +587,7 @@ function App() {
     }
   }
   function next() {
+    playback.resume()
     if (reviewing) {
       setCursor(state.index + 1 === latest.index ? null : state.index + 1)
       return
@@ -606,8 +621,8 @@ function App() {
     start()
   }, [slug])
   useEffect(() => {
-    if (!playing || busy || !state || done) return
-    const timer = setTimeout(next, isOutbox ? 7500 : 2100)
+    if (!playing || busy || !state || done || playback.frame) return
+    const timer = setTimeout(next, 2100)
     return () => clearTimeout(timer)
   }, [playing, busy, state])
   return (
@@ -680,7 +695,10 @@ function App() {
                     aria-label="Scenario"
                     disabled={!state || busy}
                     value={state?.scenario || ''}
-                    onChange={(e) => start(e.target.value)}
+                    onChange={(e) => {
+                      focusLesson()
+                      start(e.target.value)
+                    }}
                   >
                     {state ? (
                       Object.entries(state.scenarios).map(([id, label]) => (
@@ -731,7 +749,13 @@ function App() {
                   disabled={!state || !!error || (!playing && busy)}
                   onClick={() => {
                     if (!playing) focusLesson()
-                    playing ? play(false) : done ? start(state.scenario, true) : play(true)
+                    if (playing) playback.pause()
+                    else if (done) start(state.scenario, true)
+                    else {
+                      if (playback.paused) playback.resume()
+                      else if (playback.frame) playback.seek()
+                      play(true)
+                    }
                   }}
                 >
                   {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
@@ -747,7 +771,11 @@ function App() {
                 </button>
               </div>
             )}
-            <Diagram state={state} lab={lab} open={open} />
+            {isOutbox && playback.frame ? (
+              <Flow state={state} lab={lab} open={open} playback={playback} Sql={Sql} />
+            ) : (
+              <Diagram state={state} lab={lab} open={open} />
+            )}
             <div className="step">
               {state ? (
                 <>
@@ -784,7 +812,7 @@ function App() {
                   </div>
                   <button onClick={() => open('sql', state.index - 1)}>
                     <Code2 />
-                    View SQL
+                    {isOutbox ? 'SQL details' : 'View SQL'}
                   </button>
                 </>
               ) : (
@@ -797,8 +825,8 @@ function App() {
               key={state.id}
               review={review}
               busy={busy}
-              state={state}
-              history={history}
+              state={snapshot}
+              history={visibleHistory}
               open={open}
               tab={tab}
               setTab={setTab}

@@ -21,6 +21,11 @@ export const labs = {
     edges: ['Write', 'Claim', 'Publish'],
     guide: [
       [
+        'Follow the data',
+        'Use Step for one part of the story or Run for continuous playback. Each moving label follows a recorded handoff. The fields below the diagram identify the data, and the SQL and table changes show what happened to it. Where several handoffs share a step, use the arrows beside the payload to inspect them individually. The circular arrow beside the payload replays only the animation.',
+      ],
+
+      [
         'The dual-write problem',
         'If a service commits an order and then publishes an event, a crash between those calls can lose the event. Publishing first risks announcing an order that never commits. The outbox stores both records in one database transaction.',
       ],

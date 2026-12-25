@@ -1,3 +1,5 @@
+import { capture } from './transfer.js'
+
 const ddl = `CREATE TABLE orders (
   id int PRIMARY KEY,
   state text NOT NULL
@@ -70,16 +72,80 @@ async function take(s, worker) {
   const [job] = await s.query(worker, claim, [s.time])
   if (!job) throw new Error('Expected a runnable job')
   s.locks.set(worker, job)
+  await capture(s, {
+    from: 'PostgreSQL',
+    to: worker,
+    action: 'Claim',
+    payload: { job_id: job.id, order_id: job.order_id, event_type: job.event_type },
+  })
 }
 async function send(s, worker) {
   const job = s.locks.get(worker)
-  await s.query('Broker', publish, [job.id, job.event_type, job.order_id, worker])
+  const [message] = await s.query('Broker', publish, [job.id, job.event_type, job.order_id, worker])
+  await capture(s, {
+    from: worker,
+    to: 'Message broker',
+    action: 'Publish',
+    payload: {
+      job_id: message.job_id,
+      order_id: message.order_id,
+      event_type: message.event_type,
+      worker,
+    },
+  })
 }
 async function finish(s, worker, failed = false) {
-  const { id } = s.locks.get(worker)
-  await s.query(worker, failed ? fail : ack, failed ? [id, s.time] : [id])
+  const { id, order_id, event_type } = s.locks.get(worker)
+  if (failed) {
+    await capture(s, {
+      from: worker,
+      to: 'Message broker',
+      action: 'Rejected',
+      payload: { job_id: id, order_id, event_type },
+      notice:
+        'The broker rejected this attempt before saving the message. The job is still locked until the worker records the failure.',
+    })
+  }
+  const [updated] = await s.query(worker, failed ? fail : ack, failed ? [id, s.time] : [id])
   await s.query(worker, 'COMMIT;')
   s.locks.delete(worker)
+  await capture(s, {
+    from: worker,
+    to: 'PostgreSQL',
+    action: failed ? 'Record failure' : 'Mark sent',
+    payload: { job_id: id, order_id, status: updated.status, attempts: updated.attempts },
+    notice: failed ? 'The broker rejected the event. No message was saved.' : undefined,
+  })
+}
+
+async function emptyPoll(s, worker, time) {
+  const rows = await s.query(worker, claim, [time])
+  await capture(s, {
+    from: worker,
+    to: 'PostgreSQL',
+    action: 'Poll',
+    payload: { lab_time: time, rows: rows.length },
+    notice: 'The poll found no eligible job. No rows changed.',
+  })
+}
+
+async function disconnect(s, actor) {
+  const job = s.locks.get(actor)
+  await s.crash(actor)
+  s.locks.delete(actor)
+  await capture(s, {
+    from: actor,
+    to: actor,
+    action: 'Disconnect',
+    payload: {
+      order_id: job?.order_id ?? 1042,
+      ...(job && { job_id: job.id }),
+      session: 'terminated',
+    },
+    notice: job
+      ? 'The open transaction rolled back. The worker released its row lock.'
+      : 'Checkout stopped before publishing. Its committed rows survived.',
+  })
 }
 
 // The warehouse consumes the order.created subscription in broker order.
@@ -90,8 +156,17 @@ async function reserve(s) {
     `SELECT job_id, order_id FROM messages
 WHERE event_type = 'order.created' ORDER BY seq;`,
   )
+  if (!events.length) {
+    await capture(s, {
+      from: 'Warehouse',
+      to: 'Message broker',
+      action: 'Poll',
+      payload: { event_type: 'order.created', rows: 0 },
+      notice: 'No message arrived. The warehouse cannot reserve any stock.',
+    })
+  }
   for (const event of events) {
-    await s.query(
+    const inserted = await s.query(
       'Warehouse',
       `INSERT INTO reservations (job_id, order_id, item, pairs)
 VALUES ($1, $2, 'Running shoes', 1)
@@ -99,6 +174,15 @@ ON CONFLICT (job_id) DO NOTHING
 RETURNING *;`,
       [event.job_id, event.order_id],
     )
+    await capture(s, {
+      from: 'Message broker',
+      to: 'Warehouse',
+      action: 'Deliver',
+      payload: { ...event, event_type: 'order.created' },
+      notice: inserted.length
+        ? undefined
+        : 'Duplicate job ID. ON CONFLICT skipped this insert and the first reservation remains.',
+    })
   }
 }
 
@@ -115,7 +199,10 @@ function checkout(withJob, add) {
     [0, 1],
     async (s) => {
       await s.query(service, 'BEGIN;')
-      await s.query(service, "INSERT INTO orders VALUES (1042, 'created') RETURNING *;")
+      const [order] = await s.query(
+        service,
+        "INSERT INTO orders VALUES (1042, 'created') RETURNING *;",
+      )
       if (withJob)
         await s.query(
           service,
@@ -123,6 +210,16 @@ function checkout(withJob, add) {
 VALUES (1042, 'order.created') RETURNING *;`,
         )
       await s.query(service, 'COMMIT;')
+      await capture(s, {
+        from: service,
+        to: 'PostgreSQL',
+        action: 'Write',
+        payload: {
+          order_id: order.id,
+          state: order.state,
+          ...(withJob && { event_type: 'order.created' }),
+        },
+      })
     },
   )
   add(
@@ -132,7 +229,7 @@ VALUES (1042, 'order.created') RETURNING *;`,
       ? 'The service connection is gone. Check Orders and Jobs. Both rows survived because the crash came after COMMIT.'
       : 'The order survived, but the service lost its in-memory plan to notify the warehouse. Check Orders and Messages.',
     [withJob ? 0 : 1],
-    async (s) => s.crash(service),
+    async (s) => disconnect(s, service),
   )
   if (!withJob) {
     add(
@@ -141,7 +238,17 @@ VALUES (1042, 'order.created') RETURNING *;`,
       'One order, zero jobs, zero messages. The restarted service cannot tell from the order alone whether it already sent the message. Sending every order again could duplicate other reservations.',
       [0, 1, 3],
       async (s) => {
-        await s.query('Replacement service', 'SELECT * FROM orders WHERE id = 1042;')
+        const [order] = await s.query(
+          'Replacement service',
+          'SELECT * FROM orders WHERE id = 1042;',
+        )
+        await capture(s, {
+          from: 'PostgreSQL',
+          to: 'Order service',
+          action: 'Read',
+          payload: { order_id: order.id, state: order.state },
+          notice: 'The replacement service can read the purchase but has no delivery record.',
+        })
         await reserve(s)
       },
       'Try the same crash with an outbox. Look for the extra row that gives a worker a safe place to resume.',
@@ -199,8 +306,17 @@ function plan(mode) {
     [0, 1],
     async (s) => {
       await s.query('Order service', 'BEGIN;')
-      await s.query('Order service', write)
+      const jobs = await s.query('Order service', write)
       await s.query('Order service', rollback ? 'ROLLBACK;' : 'COMMIT;')
+      await capture(s, {
+        from: 'Order service',
+        to: 'PostgreSQL',
+        action: rollback ? 'Rollback' : 'Write',
+        payload: { order_ids: jobs.map((j) => j.order_id), events: jobs.map((j) => j.event_type) },
+        notice: rollback
+          ? 'ROLLBACK discarded all three orders and jobs. The INSERT returned rows, but none committed.'
+          : undefined,
+      })
     },
   )
   if (rollback) {
@@ -210,7 +326,7 @@ function plan(mode) {
       'The worker sees an empty queue. No message escapes the failed transaction.',
       [1, 2],
       async (s) => {
-        await s.query('Worker 1', claim, [0])
+        await emptyPoll(s, 'Worker 1', 0)
       },
       'Publishing before commit could have reserved shoes for a cancelled order. Rolling back both writes keeps that event out of the queue.',
     )
@@ -249,6 +365,13 @@ function plan(mode) {
         } finally {
           await s.query(worker, 'ROLLBACK;')
         }
+        await capture(s, {
+          from: worker,
+          to: 'PostgreSQL',
+          action: 'Timeout',
+          payload: { job_id: 1, lock_timeout: '350ms' },
+          notice: 'The lock request timed out. Worker 1 still holds job 1.',
+        })
       },
     )
   }
@@ -291,8 +414,7 @@ function plan(mode) {
       'Postgres terminates the session, rolls back its transaction and releases the lock. Committed broker writes survive.',
       [2],
       async (s) => {
-        await s.crash('Worker 1')
-        s.locks.delete('Worker 1')
+        await disconnect(s, 'Worker 1')
       },
     )
     add(
@@ -315,7 +437,7 @@ function plan(mode) {
           [1, 2],
           async (s) => {
             await finish(s, 'Worker 1', true)
-            await s.query('Worker 2', claim, [100])
+            await emptyPoll(s, 'Worker 2', 100)
           },
           'Maya’s order still needs attention. Alert an operator, fix the cause and replay the event with its original ID so the warehouse can deduplicate it.',
         )
@@ -328,7 +450,7 @@ function plan(mode) {
         [1, 2, 3],
         async (s) => {
           await finish(s, 'Worker 1', true)
-          await s.query('Worker 2', claim, [s.time])
+          await emptyPoll(s, 'Worker 2', s.time)
         },
       )
       add(
@@ -372,7 +494,7 @@ function plan(mode) {
     add(
       'The warehouse will receive job 1 twice. How many pairs will it reserve?',
       'Two deliveries produce one reservation',
-      'The warehouse handles both copies of order.created. The first insert reserves one pair. The second returns zero rows because job 1 already exists. Open View SQL to compare the results.',
+      'The warehouse handles both copies of order.created. The first insert reserves one pair. The second returns zero rows because job 1 already exists. Open SQL details to compare the results.',
       [3, 4],
       reserve,
       'The outbox protects the intent to publish. The unique reservation key protects the warehouse from applying that intent twice.',
@@ -406,6 +528,7 @@ export const outbox = {
     const service = s.clients.has('Order service') ? 'Order saved' : 'Offline'
     const broker = `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}`
     return {
+      committed: { orders, jobs, messages, reservations },
       tables: {
         Jobs: jobs.map((j) => ({
           id: j.id,

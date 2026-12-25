@@ -38,13 +38,23 @@ The warehouse only knows about orders that reach its subscription. Saving a purc
 - **With outbox** commits a pending job alongside the order. The same crash leaves work for another process. Follow job 1 from the worker to the broker. At step 5, the job is sent but the warehouse has no reservation yet. At step 6, the warehouse consumes the message and reserves a pair.
 - **Crash after publish** delivers the same event twice. Open the last step’s SQL to see the first reservation succeed and the second insert affect zero rows. The warehouse uses the event ID as a unique key.
 
+### Follow a handoff
+
+Choose **Follow order #1042** to bring the diagram, payload, executed SQL and table changes into view. Select **Run** for automatic playback or **Step** to advance one part of the story. Watch the message count at step 4. At step 5 the worker sends an update back to PostgreSQL and releases its lock. The broker already has a message, but the warehouse still has no reservation.
+
+![Worker 1 updates the job after the broker accepts order 1042](docs/handoff.png)
+
+A step can include several handoffs. The arrows beside the payload move between them. The pause button freezes the animation, and the circular arrow replays that step from memory. **Reset** or **Replay** in the top toolbar starts a new database run. **SQL details** explains the individual statements and shows their returned rows.
+
+The animation plays back recorded activity. PostgreSQL runs the step first. A separate connection reads committed rows after each handoff, and the lab compares those snapshots to show inserts and before-and-after values. Locks appear separately because taking a lock does not write a new job status. Playback timing is for reading, not a latency measurement.
+
 Click a component to see its responsibilities and activity. Choose any completed step in **Order trace** to review the diagram, query results and table contents at that point. Moving through recorded steps does not replay writes. **Return to latest** resumes at the live database state.
 
 ## Explore the worker pool
 
-1. **Select Happy path and open View schema.** Inspect the orders, jobs and messages tables and the partial index for runnable jobs. The lab has already executed the first step. Open **View SQL** to see the business transaction that wrote the orders and jobs.
+1. **Select Happy path and open View schema.** Inspect the orders, jobs and messages tables and the partial index for runnable jobs. The lab has already executed the first step. Open **SQL details** to see the business transaction that wrote the orders and jobs.
 2. **Step twice.** Worker 1 holds a row lock. Workers 2 and 3 run the same query against separate PostgreSQL sessions. Click the worker pool to inspect assignments. Look at **Messages** after the last step and compare delivery order with job IDs.
-3. **Switch to Lock contention.** Worker 2 tries plain `FOR UPDATE`. Even with two free rows it hits the 350 ms lock timeout. Open **View SQL** and compare with the next step, which adds `SKIP LOCKED`.
+3. **Switch to Lock contention.** Worker 2 tries plain `FOR UPDATE`. Even with two free rows it hits the 350 ms lock timeout. Open **SQL details** and compare with the next step, which adds `SKIP LOCKED`.
 4. **Compare Retry with backoff and Permanent failure.** Watch the immediate polls return zero rows. The clock advances by one second, then two. A third rejection parks the job as dead. Click its row to see the error.
 5. **Compare Worker crash and Crash after publish.** In both cases a supervisor terminates a real PostgreSQL worker session. Only the second case leaves a message behind for job 1. After recovery, count how often that ID appears. Try the idempotent consumer next.
 6. **Try Transaction rollback.** Inspect the results of the insert before rollback. Check both tables after rollback. A returned row alone does not prove a commit.
