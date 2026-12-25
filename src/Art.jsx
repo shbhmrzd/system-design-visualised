@@ -203,7 +203,26 @@ function Inbox() {
     </>
   )
 }
+function Parcel() {
+  return (
+    <g>
+      <Grad name="boxTop" colors={['#ffddd8', '#ffaba6']} vertical />
+      <Grad name="boxFront" colors={['#ff9289', '#f97275']} />
+      <Grad name="boxSide" colors={['#cb4453', '#ed6670']} />
+      <path d="M12 36 65 62V121L12 94Z" fill="url(#boxFront)" />
+      <path d="M65 62 118 36V94L65 121Z" fill="url(#boxSide)" />
+      <path d="M12 36 65 9 118 36 65 63Z" fill="url(#boxTop)" stroke="#f78383" />
+      <path d="M33 25 46 18 99 46V68L86 75V52Z" fill="#fff1da" />
+      <path d="M87 52 99 46V68L87 75Z" fill="#ffdbb6" />
+      <g transform="matrix(1 .51 0 1 22 59)">
+        <rect width="30" height="22" rx="2" fill="#fff" />
+        <path d="M5 5h15M5 10h20M5 15h10" strokeWidth="2" stroke="#d2656b" />
+      </g>
+    </g>
+  )
+}
 const art = {
+  parcel: Parcel,
   api: () => <Appliance />,
   db: Database,
   pool: Workers,

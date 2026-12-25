@@ -24,6 +24,14 @@ CREATE TABLE messages (
   event_type text NOT NULL,
   order_id int NOT NULL,
   worker text NOT NULL
+);
+
+-- The warehouse owns this table. It uses the event ID to ignore redelivery.
+CREATE TABLE reservations (
+  job_id int PRIMARY KEY,
+  order_id int NOT NULL,
+  item text NOT NULL,
+  pairs int NOT NULL
 );`
 
 const write = `WITH saved AS (
@@ -74,15 +82,120 @@ async function finish(s, worker, failed = false) {
   s.locks.delete(worker)
 }
 
+// The warehouse consumes the order.created subscription in broker order.
+// This example store sells one item, one pair per order.
+async function reserve(s) {
+  const events = await s.query(
+    'Warehouse',
+    `SELECT job_id, order_id FROM messages
+WHERE event_type = 'order.created' ORDER BY seq;`,
+  )
+  for (const event of events) {
+    await s.query(
+      'Warehouse',
+      `INSERT INTO reservations (job_id, order_id, item, pairs)
+VALUES ($1, $2, 'Running shoes', 1)
+ON CONFLICT (job_id) DO NOTHING
+RETURNING *;`,
+      [event.job_id, event.order_id],
+    )
+  }
+}
+
+// The checkout comparison uses the same order and crash point on both paths.
+// Node indices on the direct path are database, service, broker.
+function checkout(withJob, add) {
+  const service = 'Order service'
+  add(
+    'Checkout will save Maya’s order. Which records need to survive a crash?',
+    withJob ? 'Order #1042 and job 1 committed together' : 'Order #1042 committed on its own',
+    withJob
+      ? 'Checkout saved Maya’s order and a job to send order.created. The shared order ID links the two rows. The broker has received nothing yet.'
+      : 'Maya sees her confirmation. The next line of application code would publish order.created so the warehouse can reserve her shoes.',
+    [0, 1],
+    async (s) => {
+      await s.query(service, 'BEGIN;')
+      await s.query(service, "INSERT INTO orders VALUES (1042, 'created') RETURNING *;")
+      if (withJob)
+        await s.query(
+          service,
+          `INSERT INTO jobs (order_id, event_type)
+VALUES (1042, 'order.created') RETURNING *;`,
+        )
+      await s.query(service, 'COMMIT;')
+    },
+  )
+  add(
+    'The order service will crash before publication. What can another process recover from PostgreSQL?',
+    'Checkout crashes before publication',
+    withJob
+      ? 'The service connection is gone. Check Orders and Jobs. Both rows survived because the crash came after COMMIT.'
+      : 'The order survived, but the service lost its in-memory plan to notify the warehouse. Check Orders and Messages.',
+    [withJob ? 0 : 1],
+    async (s) => s.crash(service),
+  )
+  if (!withJob) {
+    add(
+      'A replacement instance will check what survived. Can it tell whether an event still needs to be sent?',
+      'The warehouse never hears about order #1042',
+      'One order, zero jobs, zero messages. The restarted service cannot tell from the order alone whether it already sent the message. Sending every order again could duplicate other reservations.',
+      [0, 1, 3],
+      async (s) => {
+        await s.query('Replacement service', 'SELECT * FROM orders WHERE id = 1042;')
+        await reserve(s)
+      },
+      'Try the same crash with an outbox. Look for the extra row that gives a worker a safe place to resume.',
+    )
+    return
+  }
+  add(
+    'A worker will look for work left by the failed service. Watch job 1 change from pending to locked.',
+    'Worker 1 finds the pending event',
+    'Worker 1 locks job 1 so no other worker can publish it at the same time. The row still says pending in PostgreSQL. The lock lasts until the worker commits or disconnects.',
+    [1, 2],
+    (s) => take(s, 'Worker 1'),
+  )
+  add(
+    'Worker 1 will send the event to the broker. Will the job already say sent?',
+    'The broker accepts order.created',
+    'The broker saves a message with job ID 1 and order ID 1042 on its own connection. The worker still holds the lock. Look for one message even though job 1 is still open.',
+    [2, 3],
+    (s) => send(s, 'Worker 1'),
+  )
+  add(
+    'Worker 1 will record the broker’s acknowledgment. What would happen if it crashed just before this write?',
+    'Worker 1 marks the job sent',
+    'The broker confirmed receipt, so Worker 1 commits the update and releases its lock. Other workers will skip this job. Sent means the broker accepted the event. No shoes have been reserved yet.',
+    [1, 2],
+    (s) => finish(s, 'Worker 1'),
+  )
+  add(
+    'The warehouse will read the message. Follow job 1 and order #1042 into Reservations.',
+    'The warehouse reserves one pair for Maya',
+    'The warehouse reads order.created and inserts a reservation for order #1042. It saves job ID 1 as a unique key, so a repeat delivery cannot reserve a second pair.',
+    [3, 4],
+    reserve,
+    'Checkout crashed, yet Maya got her reservation. The order and the work needed to notify the warehouse were committed together. Try Crash after publish to see why duplicate handling still matters.',
+  )
+}
+
 function plan(mode) {
   const rollback = mode === 'rollback'
   const steps = []
-  const add = (title, detail, active, execute) => steps.push({ title, detail, active, execute })
+  const add = (preview, title, detail, active, execute, takeaway) =>
+    steps.push({ preview, title, detail, active, execute, takeaway })
+  if (mode === 'direct' || mode === 'recovery') {
+    checkout(mode === 'recovery', add)
+    return steps
+  }
   add(
+    rollback
+      ? 'The order service will abort the checkout. Should any event escape?'
+      : 'Checkout will write three orders and their events together. Follow order #1042 through job 1.',
     rollback ? 'Transaction rolled back' : 'Orders and jobs committed',
     rollback
       ? 'An error before commit removes both the orders and the jobs.'
-      : 'The order service writes three orders and their outbox events in one transaction.',
+      : 'Job 1 carries order.created for Maya’s order #1042. Two other orders let you see what the other workers do while her job is locked.',
     [0, 1],
     async (s) => {
       await s.query('Order service', 'BEGIN;')
@@ -92,16 +205,19 @@ function plan(mode) {
   )
   if (rollback) {
     add(
+      'A worker will poll the queue. Compare its result with the rows returned by the earlier insert.',
       'No events to publish',
       'The worker sees an empty queue. No message escapes the failed transaction.',
       [1, 2],
       async (s) => {
         await s.query('Worker 1', claim, [0])
       },
+      'Publishing before commit could have reserved shoes for a cancelled order. Rolling back both writes keeps that event out of the queue.',
     )
     return steps
   }
   add(
+    'Worker 1 will claim the oldest ready job. Watch the worker column for job 1.',
     'Worker 1 locks job 1',
     'The transaction stays open. Other readers still see pending, but another worker cannot claim this row.',
     [1, 2],
@@ -109,6 +225,7 @@ function plan(mode) {
   )
   if (mode === 'contention') {
     add(
+      'Worker 2 will try FOR UPDATE without SKIP LOCKED. Can it reach job 2?',
       'Worker 2 waits behind job 1',
       'Without SKIP LOCKED, Worker 2 waits for the first row even though two others are free. A 350 ms lock timeout stops the query.',
       [1, 2],
@@ -136,6 +253,7 @@ function plan(mode) {
     )
   }
   add(
+    'Two more workers will run the same query with SKIP LOCKED. Which rows can they claim?',
     'Workers 2 and 3 skip locked rows',
     'The same query on two other connections immediately returns jobs 2 and 3. Each worker holds a different row lock.',
     [1, 2],
@@ -145,6 +263,7 @@ function plan(mode) {
     },
   )
   add(
+    'Workers 2 and 3 will publish first. Compare the message sequence with the job IDs.',
     'Jobs 2 and 3 delivered',
     'Each worker publishes first, then marks its row sent and commits. Job 1 is still locked.',
     [2, 3],
@@ -158,12 +277,16 @@ function plan(mode) {
   if (mode === 'duplicate' || mode === 'crash') {
     if (mode === 'duplicate')
       add(
+        'Worker 1 will publish without marking the job sent. Compare the broker and the outbox.',
         'Published but unacknowledged',
         'The broker has a durable message for job 1. Its outbox transaction is still open.',
         [2, 3],
         (s) => send(s, 'Worker 1'),
       )
     add(
+      mode === 'duplicate'
+        ? 'Worker 1 will crash after publishing. Which transaction can PostgreSQL still roll back?'
+        : 'Worker 1 will crash before publishing. What happens to its row lock?',
       'Worker 1 crashes',
       'Postgres terminates the session, rolls back its transaction and releases the lock. Committed broker writes survive.',
       [2],
@@ -173,6 +296,7 @@ function plan(mode) {
       },
     )
     add(
+      'Worker 2 will poll again. Does it need to wait for a timeout before taking job 1?',
       'Worker 2 reclaims job 1',
       'No lease has to expire. The original row is immediately eligible again.',
       [1, 2],
@@ -185,6 +309,7 @@ function plan(mode) {
       const delay = 2 ** i
       if (i === 2) {
         add(
+          'The broker will reject the last attempt. Check whether a later poll picks up job 1.',
           'Job 1 is dead-lettered',
           'After three rejections, the job remains available for investigation. The claim query now skips it.',
           [1, 2],
@@ -192,10 +317,12 @@ function plan(mode) {
             await finish(s, 'Worker 1', true)
             await s.query('Worker 2', claim, [100])
           },
+          'Maya’s order still needs attention. Alert an operator, fix the cause and replay the event with its original ID so the warehouse can deduplicate it.',
         )
         return steps
       }
       add(
+        `The broker will reject attempt ${i + 1}. Watch next_retry and the result of an immediate poll.`,
         `Delivery failed · retry in ${delay}s`,
         'The broker rejects job 1. The worker records the failure and commits. An immediate poll returns no rows.',
         [1, 2, 3],
@@ -205,6 +332,7 @@ function plan(mode) {
         },
       )
       add(
+        `The lab clock will advance ${delay}s. Will the same job be eligible again?`,
         `Lab clock advances ${delay}s`,
         'The backoff has elapsed. Job 1 is eligible and Worker 1 locks it again.',
         [1, 2],
@@ -217,6 +345,9 @@ function plan(mode) {
   }
   const last = ['duplicate', 'crash'].includes(mode) ? 'Worker 2' : 'Worker 1'
   add(
+    mode === 'duplicate'
+      ? 'Worker 2 will publish job 1 again. Count messages with the same job ID.'
+      : 'The final worker will publish Maya’s event. Check Messages for order #1042.',
     mode === 'duplicate' ? 'Job 1 delivered twice' : 'All jobs delivered',
     mode === 'duplicate'
       ? 'Four messages for three jobs. Consumers need to deduplicate by job ID to avoid repeating a side effect.'
@@ -226,7 +357,27 @@ function plan(mode) {
       await send(s, last)
       await finish(s, last)
     },
+    {
+      happy:
+        'The warehouse can now reserve Maya’s shoes. Jobs 2 and 3 arrived first, so consumers cannot assume events will arrive in job ID order.',
+      contention:
+        'Skipping locked rows lets other orders progress while job 1 is busy. That trades strict ordering for throughput.',
+      retry:
+        'Maya’s event reached the broker on attempt three. Backoff spaced out the retries while other orders kept moving.',
+      crash:
+        'The pending row survived the worker crash. Another worker delivered Maya’s event without repeating checkout.',
+    }[mode],
   )
+  if (mode === 'duplicate') {
+    add(
+      'The warehouse will receive job 1 twice. How many pairs will it reserve?',
+      'Two deliveries produce one reservation',
+      'The warehouse handles both copies of order.created. The first insert reserves one pair. The second returns zero rows because job 1 already exists. Open View SQL to compare the results.',
+      [3, 4],
+      reserve,
+      'The outbox protects the intent to publish. The unique reservation key protects the warehouse from applying that intent twice.',
+    )
+  }
   return steps
 }
 
@@ -234,6 +385,8 @@ export const outbox = {
   ddl,
   plan,
   scenarios: {
+    recovery: 'With outbox',
+    direct: 'Without outbox',
     happy: 'Happy path',
     contention: 'Lock contention',
     retry: 'Retry with backoff',
@@ -247,6 +400,11 @@ export const outbox = {
     const owners = new Map([...s.locks].map(([worker, job]) => [job.id, worker]))
     const messages = await s.read('SELECT * FROM messages ORDER BY seq')
     const orders = await s.read('SELECT * FROM orders ORDER BY id')
+    const checkout = ['direct', 'recovery', 'duplicate'].includes(s.scenario)
+    const reservations = checkout ? await s.read('SELECT * FROM reservations ORDER BY job_id') : []
+    const warehouse = reservations.length ? '1 pair reserved' : 'No reservation'
+    const service = s.clients.has('Order service') ? 'Order saved' : 'Offline'
+    const broker = `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}`
     return {
       tables: {
         Jobs: jobs.map((j) => ({
@@ -261,13 +419,31 @@ export const outbox = {
         })),
         Messages: messages,
         Orders: orders,
+        ...(checkout ? { Reservations: reservations } : {}),
       },
-      stats: [
-        `${orders.length} orders`,
-        `${jobs.filter((j) => ['pending', 'retry'].includes(j.status)).length} outstanding`,
-        `${owners.size} locked`,
-        `${messages.length} received`,
-      ],
+      stats:
+        s.scenario === 'direct'
+          ? [
+              `${orders.length} order`,
+              s.clients.has('Replacement service') ? 'Restarted' : service,
+              broker,
+              warehouse,
+            ]
+          : s.scenario === 'recovery'
+            ? [
+                service,
+                'Job 1 · ' + jobs[0].status,
+                owners.size ? 'Holding job 1' : 'Idle',
+                broker,
+                warehouse,
+              ]
+            : [
+                `${orders.length} ${orders.length === 1 ? 'order' : 'orders'}`,
+                `${jobs.filter((j) => ['pending', 'retry'].includes(j.status)).length} outstanding`,
+                `${owners.size} locked`,
+                `${messages.length} received`,
+                ...(checkout ? [warehouse] : []),
+              ],
     }
   },
 }

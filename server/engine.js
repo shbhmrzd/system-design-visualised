@@ -104,6 +104,8 @@ export class Run {
         ddl: this.lab.ddl,
         steps: this.steps.map((s) => s.title),
         detail: step.detail,
+        preview: this.steps[this.index]?.preview,
+        takeaway: step.takeaway,
         active: step.active,
         trace: this.trace,
         time: this.time,

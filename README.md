@@ -1,10 +1,10 @@
 # System Design Labs
 
-**What happens if a worker publishes a message and crashes before marking the job sent?** Step through the crash, watch PostgreSQL release the lock, and count the messages after another worker takes over.
+**Maya sees “Order confirmed.” Why did the warehouse never reserve her shoes?** Follow order #1042 through checkout, a crash and a warehouse reservation. Replay the same crash with and without a transactional outbox.
 
 Five interactive labs run locally with Docker Compose. Each step shows the queries, bound parameters, results and committed rows. You can pause with transactions open, inspect individual components, and replay the experiment with a different failure.
 
-![Three workers hold separate outbox rows after running the same claim query](docs/outbox.png)
+![Tracing a checkout from order confirmation to the warehouse](docs/outbox.png)
 
 ## Run locally
 
@@ -32,19 +32,30 @@ Run `docker compose down` to stop the stack. PostgreSQL uses temporary storage a
 
 ## Start with the outbox
 
-1. **Open View schema.** Inspect the orders, jobs and messages tables and the partial index for runnable jobs. The lab has already executed the first step. Open **View SQL** to see the business transaction that wrote the orders and jobs.
+The warehouse only knows about orders that reach its subscription. Saving a purchase and telling the warehouse are separate operations. Try both paths in the checkout story.
+
+- **Without outbox** saves the order, then loses the service connection before it sends a message. Look for one order and no reservation.
+- **With outbox** commits a pending job alongside the order. The same crash leaves work for another process. Follow job 1 from the worker to the broker. At step 5, the job is sent but the warehouse has no reservation yet. At step 6, the warehouse consumes the message and reserves a pair.
+- **Crash after publish** delivers the same event twice. Open the last step’s SQL to see the first reservation succeed and the second insert affect zero rows. The warehouse uses the event ID as a unique key.
+
+Click a component to see its responsibilities and activity. Choose any completed step in **Order trace** to review the diagram, query results and table contents at that point. Moving through recorded steps does not replay writes. **Return to latest** resumes at the live database state.
+
+## Explore the worker pool
+
+1. **Select Happy path and open View schema.** Inspect the orders, jobs and messages tables and the partial index for runnable jobs. The lab has already executed the first step. Open **View SQL** to see the business transaction that wrote the orders and jobs.
 2. **Step twice.** Worker 1 holds a row lock. Workers 2 and 3 run the same query against separate PostgreSQL sessions. Click the worker pool to inspect assignments. Look at **Messages** after the last step and compare delivery order with job IDs.
 3. **Switch to Lock contention.** Worker 2 tries plain `FOR UPDATE`. Even with two free rows it hits the 350 ms lock timeout. Open **View SQL** and compare with the next step, which adds `SKIP LOCKED`.
 4. **Compare Retry with backoff and Permanent failure.** Watch the immediate polls return zero rows. The clock advances by one second, then two. A third rejection parks the job as dead. Click its row to see the error.
 5. **Compare Worker crash and Crash after publish.** In both cases a supervisor terminates a real PostgreSQL worker session. Only the second case leaves a message behind for job 1. After recovery, count how often that ID appears. Try the idempotent consumer next.
 6. **Try Transaction rollback.** Inspect the results of the insert before rollback. Check both tables after rollback. A returned row alone does not prove a commit.
 
-**Run** advances automatically. **Pause** or open an inspector to stop playback. The **Event log** retains the SQL and results for earlier steps. **Reset** starts a fresh run of the selected scenario.
+**Run** advances automatically. **Pause** or open an inspector to stop playback. The **Order trace** retains the SQL and results for earlier steps. **Reset** starts a fresh run of the selected scenario.
 
 ## What the experiment models
 
 - PostgreSQL 17 executes the DDL, transactions, row locks, advisory locks and session termination. Workers are independent database connections coordinated by one Node.js process. Steps deliberately control their interleaving for repeatable results.
 - The message broker is a stand-in. A separate database session commits a row in `messages` independently of the worker. Scenarios inject broker rejections and missing acknowledgments. The lab does not run a network broker.
+- The warehouse is a database session consuming the recorded messages. The example store sells one pair per order. A row in `reservations` represents the warehouse action. The checkout comparison and duplicate-delivery scenario run this consumer. The other worker experiments stop at the broker.
 - The jobs inspector overlays the lock holder on committed state. PostgreSQL does not store a `locked` job status. Attempts count committed outcomes, so a crash can leave no trace in that counter. Retry eligibility uses a logical clock, independent of playback speed.
 - This relay holds a transaction open through publication to make the failure boundary visible. Long broker calls can tie up connections and row locks. A short claim transaction with leases would require expiry, renewal and stale-worker handling. Either design needs idempotent consumers for duplicate delivery.
 

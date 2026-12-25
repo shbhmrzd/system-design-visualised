@@ -1158,3 +1158,341 @@ dt {
 .reverse.flow .wire {
   animation-direction: reverse;
 }
+.case {
+  margin-bottom: 22px;
+  padding: 0 24px;
+  background: linear-gradient(120deg, #faf9ff, white 65%);
+}
+.case summary {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  list-style: none;
+  font-weight: 665;
+  color: var(--ink);
+  letter-spacing: -0.35px;
+  font-size: 18px;
+  padding: 20px 0;
+}
+.case summary::-webkit-details-marker {
+  display: none;
+}
+.case summary span {
+  font-size: 12px;
+  color: #6545df;
+  font-weight: 640;
+  letter-spacing: 0;
+  border-right: 1px solid #ded9f7;
+  padding-right: 12px;
+}
+.case summary svg {
+  width: 18px;
+  height: 18px;
+  color: var(--purple);
+}
+.case summary svg:last-child {
+  margin-left: auto;
+  color: var(--sub);
+}
+.case[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.reading {
+  padding-bottom: 21px;
+}
+.reading p {
+  color: #50586d;
+  font-size: 14px;
+  line-height: 1.6;
+  letter-spacing: -0.1px;
+}
+.reading > p {
+  margin-top: -7px;
+}
+.contrast {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 26px;
+  margin-top: 18px;
+}
+.contrast section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.contrast section + section {
+  border-left: 1px solid var(--line);
+  padding-left: 26px;
+}
+.contrast h4 {
+  gap: 8px;
+  font-weight: 640;
+  font-size: 14px;
+  letter-spacing: -0.1px;
+}
+.contrast svg {
+  height: 17px;
+  width: 17px;
+}
+.contrast h4 svg {
+  color: #d4772e;
+}
+.contrast section + section h4 svg {
+  color: #099371;
+}
+.contrast p {
+  margin: 6px 0 10px;
+  font-size: 13.5px;
+}
+.contrast button,
+.step button.compare {
+  font-size: 13px;
+  color: #5c3dda;
+  margin-top: auto;
+}
+.step button.compare {
+  margin-top: 10px;
+}
+.contrast button:hover {
+  text-decoration: underline;
+}
+.stage {
+  scroll-margin-top: calc(var(--top) + 16px);
+}
+.description p.preview {
+  margin-top: 8px;
+}
+.description p.preview b {
+  font-weight: 620;
+  color: #5d3bd2;
+  margin-right: 4px;
+}
+.btn.back {
+  padding-inline: 10px;
+}
+.reviewing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  color: #6e4f12;
+  background: #fff7e0;
+  font-size: 13px;
+}
+.five {
+  --art: clamp(78px, 7.4vw, 115px);
+  padding: 28px 1.5%;
+}
+.five .device small {
+  font-size: 12px;
+}
+.five .link span {
+  font-size: 11.5px;
+}
+.trace > div {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 0 22px;
+  gap: 16px;
+}
+.trace .snapshot {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 15px;
+  padding: 16px 0;
+}
+.snapshot b {
+  height: 28px;
+  width: 28px;
+  border-radius: 50%;
+  color: #694ceb;
+  display: grid;
+  place-items: center;
+  background: #f2efff;
+  font-weight: 600;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.viewing .snapshot b {
+  background: #6844e9;
+  color: #fff;
+}
+.snapshot strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.snapshot small {
+  font-size: 12.5px;
+  display: block;
+  color: var(--sub);
+  font-weight: 440;
+  line-height: 1.55;
+  margin-top: 3px;
+}
+.inspect-trace,
+.trace > p {
+  font-size: 12.5px;
+  color: var(--sub);
+}
+.trace > p {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 22px;
+  line-height: 1.55;
+}
+.trace > p svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 1120px) {
+  .five .device strong {
+    font-size: 13px;
+  }
+  .five .link span {
+    font-size: 10px;
+  }
+  .five .device small {
+    font-size: 11px;
+  }
+  .inspector:has(.trace) .tabs {
+    gap: 14px;
+  }
+}
+@media (max-width: 1000px) {
+  .tabs:has(.schema) button {
+    font-size: 12px;
+  }
+  .tabs button svg {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .case {
+    padding: 0 16px;
+    margin-bottom: 16px;
+  }
+  .case summary {
+    font-size: 16px;
+    letter-spacing: -0.25px;
+    padding-block: 16px;
+    gap: 8px;
+  }
+  .case summary span {
+    display: none;
+  }
+  .reading p,
+  .contrast p {
+    font-size: 13px;
+  }
+  .contrast {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 14px;
+  }
+  .contrast section + section {
+    border: 0;
+    border-top: 1px solid var(--line);
+    padding: 14px 0 0;
+  }
+  .contrast p {
+    margin-bottom: 6px;
+  }
+  .reading {
+    padding-bottom: 15px;
+  }
+  .btn.back {
+    padding-inline: 5px;
+  }
+  .toolbar:has(.back) .picker select {
+    max-width: 116px;
+  }
+  .five {
+    --art: clamp(46px, 12vw, 76px);
+    padding: 22px 0;
+  }
+  .five .device strong {
+    font-size: 11px;
+    max-width: 65px;
+    line-height: 14px;
+    margin-top: 7px;
+  }
+  .five .device small {
+    font-size: 10px;
+    max-width: 60px;
+    min-height: 26px;
+  }
+  .five .link {
+    width: calc(100% - var(--art) * 0.94);
+    left: calc(50% + var(--art) * 0.47);
+  }
+  .trace > div {
+    padding: 0 12px;
+    gap: 6px;
+  }
+  .trace .snapshot {
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .trace small,
+  .inspect-trace,
+  .trace > p {
+    font-size: 11px;
+  }
+  .inspect-trace svg,
+  .trace > p svg {
+    display: none;
+  }
+  .trace > p {
+    padding: 12px;
+  }
+  .reviewing {
+    font-size: 11px;
+    padding: 10px;
+  }
+}
+@media (max-width: 374px) {
+  .five .device strong {
+    font-size: 9px;
+  }
+  .five .device small {
+    font-size: 9px;
+  }
+  .controls {
+    gap: 4px;
+  }
+  .toolbar:has(.back) .picker select {
+    min-width: 90px;
+    max-width: 100px;
+  }
+}
+
+.drawer-content p.query-note {
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.query-note:empty {
+  display: none;
+}
+@media (max-width: 720px) {
+  .step button.compare {
+    white-space: normal;
+    text-align: left;
+  }
+  .tabs:has(button:nth-child(6)) {
+    flex-wrap: wrap;
+    gap: 0 15px;
+    justify-content: space-between;
+  }
+  .tabs:has(button:nth-child(6)) button {
+    height: 37px;
+    gap: 4px;
+  }
+  .tabs:has(button:nth-child(6)) .schema {
+    margin-left: 0;
+  }
+}

@@ -69,6 +69,14 @@ test('permanent failures are excluded even after time advances', async () => {
 for (const mode of ['crash', 'duplicate'])
   test('session termination: ' + mode, async () => {
     const steps = await play('outbox', mode)
+    if (mode === 'duplicate') {
+      const warehouse = steps.pop()
+      assert.equal(warehouse.tables.Reservations.length, 1)
+      assert.deepEqual(
+        warehouse.trace.slice(1).map((t) => t.rowCount),
+        [1, 0],
+      )
+    }
     const lost = steps.at(-3)
     assert.equal(lost.trace[0].rows[0].terminated, true)
     assert.equal(lost.tables.Jobs[0].status, 'pending')
@@ -120,4 +128,35 @@ test('isolated elections release session and transaction locks', async () => {
 test('unknown labs and scenarios rejected before connecting', () => {
   assert.throws(() => new Run('constructor'), /Unknown lab/)
   assert.throws(() => new Run('outbox', '__proto__'), /Unknown scenario/)
+})
+
+test('the same checkout crash only reaches the warehouse with durable intent', async () => {
+  const missing = await play('outbox', 'direct')
+  const saved = await play('outbox', 'recovery')
+  for (const run of [missing, saved]) {
+    assert.equal(run[1].trace[0].rows[0].terminated, true)
+    assert.deepEqual(run[1].tables.Orders, [{ id: 1042, state: 'created' }])
+    assert.equal(run[1].tables.Messages.length, 0)
+  }
+  assert.equal(missing.at(-1).tables.Reservations.length, 0)
+  assert.equal(missing.at(-1).tables.Jobs.length, 0)
+  assert.equal(saved[1].tables.Jobs[0].status, 'pending')
+  assert.equal(saved[2].tables.Jobs[0].worker, 'Worker 1')
+  assert.equal(saved[3].tables.Messages[0].job_id, 1)
+  assert.equal(saved[3].tables.Jobs[0].status, 'locked')
+  assert.equal(saved[4].tables.Jobs[0].status, 'sent')
+  assert.equal(saved[4].tables.Reservations.length, 0)
+  assert.deepEqual(saved[5].tables.Reservations, [
+    { job_id: 1, order_id: 1042, item: 'Running shoes', pairs: 1 },
+  ])
+})
+test('each outbox step explains what to look for next or sums up the outcome', () => {
+  for (const scenario of Object.keys(new Run('outbox').lab.scenarios)) {
+    const { steps } = new Run('outbox', scenario)
+    assert.ok(
+      steps.every((s) => s.preview && s.detail),
+      scenario,
+    )
+    assert.ok(steps.at(-1).takeaway, scenario)
+  }
 })

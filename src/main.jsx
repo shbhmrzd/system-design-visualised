@@ -21,12 +21,16 @@ import {
   RotateCcw,
   Search,
   StepForward,
+  StepBack,
+  History,
+  Package,
   Table2,
   Terminal,
   X,
   ListTree,
   CircleCheck,
 } from 'lucide-react'
+import { CheckoutStory, checkoutDiagram, Trace, componentRole, queryNote } from './Checkout'
 import { labs, roadmap } from './labs'
 import { Illustration } from './Art'
 import './styles.css'
@@ -34,7 +38,6 @@ import './styles.css'
 const repo = 'https://github.com/shbhmrzd/system-design-visualised'
 const labKey = () =>
   Object.hasOwn(labs, location.hash.slice(1)) ? location.hash.slice(1) : 'outbox'
-const titleCase = (s) => s.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())
 async function post(action, data, keepalive = false) {
   const response = await fetch('/api/' + action, {
     method: 'POST',
@@ -130,26 +133,28 @@ function Sidebar({ slug, open, close }) {
 }
 
 function Diagram({ lab, state, open }) {
+  const show = state && (state.index > 1 || !!state.tables.Jobs)
   return (
-    <div className="diagram">
+    <div className={'diagram ' + (lab.nodes.length === 5 ? 'five' : '')}>
       {lab.nodes.map(([type, label, desc], i) => (
         <div className="station" key={label}>
           <button
-            className={'device ' + (state?.index > 1 && state.active.includes(i) ? 'active' : '')}
+            className={'device ' + (show && state.active.includes(i) ? 'active' : '')}
             onClick={() => open('node', i)}
           >
             <Illustration type={type} />
             <strong>{label}</strong>
-            <small>{state?.index > 1 ? state.stats[i] : desc}</small>
+            <small>{show ? state.stats[i] : desc}</small>
           </button>
           {lab.edges[i] && (
             <div
               className={
                 'link ' +
-                (lab.nodes.length === 3 && lab.nodes[1][0] === 'db' && i === 1 ? 'reverse ' : '') +
-                (state?.index > 1 && state.active.includes(i) && state.active.includes(i + 1)
-                  ? 'flow'
-                  : '')
+                (lab.reverse?.includes(i) ||
+                (lab.nodes.length === 3 && lab.nodes[1][0] === 'db' && i === 1)
+                  ? 'reverse '
+                  : '') +
+                (show && state.active.includes(i) && state.active.includes(i + 1) ? 'flow' : '')
               }
             >
               <span>{lab.edges[i]}</span>
@@ -162,37 +167,52 @@ function Diagram({ lab, state, open }) {
     </div>
   )
 }
-const tabIcons = { Messages: MessagesSquare, Orders: ListTree, Activity: Activity }
-function Inspector({ state, history, open, tab, setTab }) {
+const tabIcons = {
+  Trace: History,
+  Reservations: Package,
+  Messages: MessagesSquare,
+  Orders: ListTree,
+  Activity: Activity,
+}
+function Inspector({ state, history, open, tab, setTab, review, busy }) {
   const tables = state.tables
-  const selected = tab in tables || tab === 'Activity' ? tab : Object.keys(tables)[0]
+  const keysForTabs = tables.Jobs
+    ? ['Trace', ...Object.keys(tables)]
+    : [...Object.keys(tables), 'Activity']
+  const selected = keysForTabs.includes(tab) ? tab : keysForTabs[0]
   const items = tables[selected]
   const keys = items?.length ? Object.keys(items[0]).slice(0, 6) : []
   return (
     <section className="panel inspector">
       <div className="tabs">
-        {Object.keys(tables)
-          .concat('Activity')
-          .map((key) => {
-            const Icon = tabIcons[key] || Table2
-            return (
-              <button
-                className={selected === key ? 'chosen' : ''}
-                key={key}
-                onClick={() => setTab(key)}
-              >
-                <Icon />
-                {key === 'Jobs' ? 'Jobs table' : key === 'Activity' ? 'Event log' : key}
-                {tables[key] && <b>{tables[key].length}</b>}
-              </button>
-            )
-          })}
+        {keysForTabs.map((key) => {
+          const Icon = tabIcons[key] || Table2
+          return (
+            <button
+              className={selected === key ? 'chosen' : ''}
+              key={key}
+              onClick={() => setTab(key)}
+            >
+              <Icon />
+              {key === 'Trace'
+                ? 'Order trace'
+                : key === 'Jobs'
+                  ? 'Jobs table'
+                  : key === 'Activity'
+                    ? 'Event log'
+                    : key}
+              {tables[key] && <b>{tables[key].length}</b>}
+            </button>
+          )
+        })}
         <button className="schema" onClick={() => open('schema')}>
           <Database />
           View schema
         </button>
       </div>
-      {selected === 'Activity' ? (
+      {selected === 'Trace' ? (
+        <Trace history={history} state={state} open={open} review={review} busy={busy} />
+      ) : selected === 'Activity' ? (
         <div className="log">
           {history.map((h) => (
             <button key={h.index} onClick={() => open('sql', h.index - 1)}>
@@ -316,6 +336,7 @@ function Drawer({ panel, close, open, history, lab, state }) {
                 {t.rowCount != null ? `${t.rowCount} row${t.rowCount === 1 ? '' : 's'}` : t.command}
               </span>
             </h4>
+            {snap.tables.Jobs && <p className="query-note">{queryNote(t)}</p>}
             <Sql sql={t.sql} />
             {!!t.params.length && (
               <div className="params">
@@ -375,7 +396,7 @@ function Drawer({ panel, close, open, history, lab, state }) {
       </>
     )
   } else if (kind === 'node') {
-    const [, name, desc] = lab.nodes[arg]
+    const [type, name, desc] = lab.nodes[arg]
     heading = name
     const jobs = state?.tables.Jobs
     content = (
@@ -384,22 +405,15 @@ function Drawer({ panel, close, open, history, lab, state }) {
           {desc}
           <span>{state?.stats[arg]}</span>
         </h4>
-        <p>
-          {lab.title === 'Transactional outbox'
-            ? [
-                'One transaction saves the business rows and events. Roll back that transaction to verify that neither table gains rows.',
-                'The jobs table is the durable outbox. Its partial index excludes completed and dead jobs from the ready queue.',
-                'Three independent sessions claim rows. Locks last until commit, rollback or disconnect. Step through the claims to see the assignments.',
-                'A separate PostgreSQL connection inserts into messages. This models a broker that cannot roll back a publication when a worker fails.',
-              ][arg]
-            : lab.guide[0][1]}
-        </p>
-        {jobs && arg === 2 && (
+        <p>{jobs ? componentRole(type, state.scenario) : lab.guide[0][1]}</p>
+        {jobs && type === 'pool' && (
           <dl>
             {[1, 2, 3].map((id) => {
               const name = 'Worker ' + id
               const job = jobs.find((j) => j.worker === name)
-              const crashed = history.some((h) => h.steps[h.index - 1] === name + ' crashes')
+              const crashed = history
+                .slice(0, state.index)
+                .some((h) => h.steps[h.index - 1] === name + ' crashes')
               return (
                 <div key={id}>
                   <dt>{name}</dt>
@@ -411,6 +425,7 @@ function Drawer({ panel, close, open, history, lab, state }) {
         )}
         <h4>Activity</h4>
         {history
+          .slice(0, state.index)
           .filter((h) => h.active.includes(arg))
           .map((h) => (
             <button key={h.index} className="inspect" onClick={() => open('sql', h.index - 1)}>
@@ -418,7 +433,7 @@ function Drawer({ panel, close, open, history, lab, state }) {
               <ArrowRight />
             </button>
           ))}
-        {!history.some((h) => h.active.includes(arg)) && (
+        {!history.slice(0, state.index).some((h) => h.active.includes(arg)) && (
           <p>No activity yet. Advance the scenario to see this component in action.</p>
         )}
       </>
@@ -486,9 +501,23 @@ docker compose up --build`}
 
 function App() {
   const [slug, setSlug] = useState(labKey)
-  const lab = labs[slug]
   const [history, setHistory] = useState([])
-  const state = history.at(-1)
+  const [cursor, setCursor] = useState(null)
+  const latest = history.at(-1)
+  const state = cursor === null ? latest : history[cursor - 1] || latest
+  const reviewing = state !== latest
+  const isOutbox = slug === 'outbox'
+  const lab = isOutbox ? checkoutDiagram(labs.outbox, state) : labs[slug]
+  const stage = useRef()
+  function review(index) {
+    play(false)
+    setCursor(index === latest.index ? null : index)
+    stage.current.scrollIntoView({ block: 'start' })
+  }
+  function choose(scenario) {
+    if (scenario !== state?.scenario || state?.index !== 1) start(scenario)
+    stage.current.scrollIntoView({ block: 'start' })
+  }
   const [panel, setPanel] = useState(null)
   const [tab, setTab] = useState('')
   const [playing, play] = useState(false)
@@ -511,6 +540,7 @@ function App() {
     setBusy(true)
     setError('')
     if (action === 'start') {
+      setCursor(null)
       selectedScenario.current = options.scenario
       setHistory([])
       setTab('')
@@ -537,7 +567,16 @@ function App() {
   function start(scenario, auto = false) {
     request('start', { lab: slug, scenario }, auto)
   }
+  function focusLesson() {
+    if (isOutbox && stage.current.getBoundingClientRect().bottom > window.innerHeight - 80) {
+      stage.current.scrollIntoView({ block: 'start' })
+    }
+  }
   function next() {
+    if (reviewing) {
+      setCursor(state.index + 1 === latest.index ? null : state.index + 1)
+      return
+    }
     request('step', { index: state.index })
   }
   useEffect(() => {
@@ -568,7 +607,7 @@ function App() {
   }, [slug])
   useEffect(() => {
     if (!playing || busy || !state || done) return
-    const timer = setTimeout(next, 2100)
+    const timer = setTimeout(next, isOutbox ? 7500 : 2100)
     return () => clearTimeout(timer)
   }, [playing, busy, state])
   return (
@@ -631,7 +670,8 @@ function App() {
               </button>
             </div>
           )}
-          <section className="panel stage">
+          {isOutbox && <CheckoutStory scenario={state?.scenario} choose={choose} busy={busy} />}
+          <section className="panel stage" ref={stage}>
             <div className="toolbar">
               <label className="picker">
                 <span>Scenario</span>
@@ -664,10 +704,24 @@ function App() {
                   <RotateCcw />
                   Reset
                 </button>
+                {isOutbox && (
+                  <button
+                    className="btn back"
+                    title="Review previous step"
+                    aria-label="Previous step"
+                    disabled={!state || state.index === 1 || busy}
+                    onClick={() => review(state.index - 1)}
+                  >
+                    <StepBack />
+                  </button>
+                )}
                 <button
                   className="btn"
                   disabled={busy || playing || done || !state || !!error}
-                  onClick={next}
+                  onClick={() => {
+                    focusLesson()
+                    next()
+                  }}
                 >
                   <StepForward />
                   Step
@@ -675,15 +729,24 @@ function App() {
                 <button
                   className="btn primary"
                   disabled={!state || !!error || (!playing && busy)}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!playing) focusLesson()
                     playing ? play(false) : done ? start(state.scenario, true) : play(true)
-                  }
+                  }}
                 >
                   {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
                   {playing ? 'Pause' : done ? 'Replay' : 'Run'}
                 </button>
               </div>
             </div>
+            {reviewing && (
+              <div className="reviewing">
+                Reviewing step {state.index} · Database at step {latest.index}
+                <button onClick={() => review(latest.index)}>
+                  Return to latest <ArrowRight />
+                </button>
+              </div>
+            )}
             <Diagram state={state} lab={lab} open={open} />
             <div className="step">
               {state ? (
@@ -699,6 +762,25 @@ function App() {
                   <div className="description" aria-live="polite">
                     <strong>{state.steps[state.index - 1]}</strong>
                     <p>{state.detail}</p>
+                    {state.preview && (
+                      <p className="preview">
+                        <b>Up next</b> {state.preview}
+                      </p>
+                    )}
+                    {state.takeaway && (
+                      <p className="preview">
+                        <b>What this means</b> {state.takeaway}
+                      </p>
+                    )}
+                    {done && ['direct', 'recovery'].includes(state.scenario) && (
+                      <button
+                        className="compare"
+                        onClick={() => choose(state.scenario === 'direct' ? 'recovery' : 'direct')}
+                      >
+                        Try the same crash {state.scenario === 'direct' ? 'with' : 'without'} an
+                        outbox <ArrowRight />
+                      </button>
+                    )}
                   </div>
                   <button onClick={() => open('sql', state.index - 1)}>
                     <Code2 />
@@ -711,7 +793,16 @@ function App() {
             </div>
           </section>
           {state && (
-            <Inspector state={state} history={history} open={open} tab={tab} setTab={setTab} />
+            <Inspector
+              key={state.id}
+              review={review}
+              busy={busy}
+              state={state}
+              history={history}
+              open={open}
+              tab={tab}
+              setTab={setTab}
+            />
           )}
         </div>
       </main>

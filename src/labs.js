@@ -10,7 +10,8 @@ export const labs = {
     title: 'Transactional outbox',
     icon: Send,
     group: 'Messaging',
-    subtitle: 'Write data and events atomically, then publish them with a pool of workers.',
+    subtitle:
+      'Follow one purchase from checkout to the warehouse, then replay the same crash without an outbox.',
     nodes: [
       ['api', 'Order service', 'Producer'],
       ['db', 'PostgreSQL', 'Outbox table'],
@@ -25,7 +26,7 @@ export const labs = {
       ],
       [
         'Follow the locks',
-        'Step twice. Worker 1 keeps a transaction open while workers 2 and 3 run the same SELECT FOR UPDATE SKIP LOCKED on independent connections. They avoid waiting behind job 1. This improves throughput but gives up strict ordering. Switch to Lock contention to run a blocking query first.',
+        'Choose Happy path and step twice. Worker 1 keeps a transaction open while workers 2 and 3 run the same SELECT FOR UPDATE SKIP LOCKED on independent connections. They avoid waiting behind job 1. This improves throughput but gives up strict ordering. Switch to Lock contention to run a blocking query first.',
       ],
       [
         'Read the inspector',
