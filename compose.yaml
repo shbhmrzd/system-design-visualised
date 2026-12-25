@@ -1,3 +1,38 @@
+x-kafka-env: &kafka-env
+  CLUSTER_ID: Y43lp716TMWDLkr8R0xwbQ
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_LOG_DIRS: /tmp/lab-kraft
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 3
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 250
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_HEAP_OPTS: "-Xms192m -Xmx384m"
+
+x-kafka: &kafka
+  profiles: [kafka]
+  image: apache/kafka:3.9.1
+  command: ["/bin/bash", "/lab/broker.sh"]
+  volumes:
+    - ./kafka/broker.sh:/lab/broker.sh:ro
+    - type: volume
+      source: broker-control
+      target: /lab-control
+      read_only: true
+      volume:
+        nocopy: true
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c ': > /dev/tcp/localhost/9092'"]
+    interval: 5s
+    start_period: 30s
+    timeout: 3s
+    retries: 4
+
 services:
   db:
     image: postgres:17
@@ -20,5 +55,31 @@ services:
     environment:
       LAB_DATABASE_URL: postgres://lab:local-lab@db:5432/design_labs
       HOST: 0.0.0.0
+      KAFKA_BROKER: kafka:9092,kafka-2:9092,kafka-3:9092
+      LAB_BROKER_CONTROL: /lab-control
+    volumes:
+      - broker-control:/lab-control
     ports:
       - "127.0.0.1:${LAB_PORT:-3000}:3000"
+
+  kafka:
+    <<: *kafka
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+  kafka-2:
+    <<: *kafka
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9092
+  kafka-3:
+    <<: *kafka
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9092
+
+volumes:
+  broker-control:

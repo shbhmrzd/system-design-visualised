@@ -1,0 +1,166 @@
+.replica-map .broker-heading > span {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sub);
+}
+.replica-grid {
+  margin: 20px 0 14px;
+  display: grid;
+  grid-template-columns: minmax(72px, 0.6fr) repeat(3, minmax(0, 1fr)) minmax(48px, 0.34fr);
+  gap: 8px;
+  text-align: center;
+  align-items: stretch;
+}
+.map-label,
+.map-isr,
+.map-copy,
+.broker-node b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.map-label {
+  align-self: end;
+  font-weight: 550;
+  color: var(--sub);
+  font-size: 12px;
+  padding-bottom: 8px;
+}
+.map-label:first-child {
+  justify-content: flex-start;
+}
+.map-partition,
+.broker-node {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+.map-partition {
+  text-align: left;
+}
+.map-partition span,
+.broker-node span,
+.replica-key {
+  color: var(--sub);
+  font-size: 12px;
+}
+.broker-node {
+  align-items: center;
+  background: #fafafd;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  gap: 6px;
+  padding: 12px 3px;
+}
+.broker-node span.up {
+  color: #087865;
+}
+.broker-node span.down,
+.broker-node .stop {
+  color: #b43c43;
+}
+.broker-node .recover {
+  color: var(--purple);
+}
+.broker-node .btn {
+  font-size: 12px;
+  height: 30px;
+  padding: 0 12px;
+}
+.map-copy {
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 590;
+  min-height: 46px;
+  border-radius: 8px;
+}
+.broker-node svg,
+.map-copy svg {
+  width: 15px;
+  height: 15px;
+}
+.map-copy.leader {
+  color: white;
+  background: #6545db;
+}
+.map-copy.follower {
+  background: #e5f9f1;
+  color: #076e5d;
+  border-color: #c8efdf;
+}
+.map-copy.offline {
+  color: #a13841;
+  background: repeating-linear-gradient(115deg, #fff0f0 0 6px, #ffebeb 6px 9px);
+  border-color: #f6cdce;
+}
+.map-copy.catchup,
+.map-isr.reduced {
+  color: #975104;
+  background: #fff3dc;
+  border-radius: 8px;
+}
+.replica-key {
+  line-height: 1.6;
+}
+.offset-warning {
+  font-size: 12px;
+  background: #fff4d8;
+  padding: 8px 20px;
+}
+@media (max-width: 760px) {
+  .replica-grid {
+    grid-template-columns: 43px repeat(3, minmax(0, 1fr)) 31px;
+    gap: 4px;
+  }
+  .broker-node b,
+  .broker-node .btn,
+  .map-isr,
+  .map-copy,
+  .broker-node span {
+    font-size: 11px;
+  }
+  .broker-node svg {
+    display: none;
+  }
+  .broker-node .btn {
+    padding: 0 4px;
+  }
+  .map-partition span,
+  .map-label {
+    font-size: 10px;
+  }
+  .map-copy {
+    flex-direction: column;
+    gap: 3px;
+    min-height: 50px;
+  }
+  .replica-map .broker-heading > span {
+    margin-left: 0;
+    font-size: 11px;
+  }
+  .hot-modes a {
+    font-size: 12px;
+    padding: 8px;
+  }
+}
+@media (max-width: 375px) {
+  .replica-grid {
+    grid-template-columns: 38px repeat(3, minmax(0, 1fr)) 24px;
+    gap: 3px;
+  }
+  .map-copy,
+  .broker-node b,
+  .broker-node .btn {
+    font-size: 10px;
+  }
+  .hot-modes svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .map-copy {
+    animation: reveal-result 0.35s both;
+  }
+}

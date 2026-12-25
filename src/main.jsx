@@ -34,11 +34,23 @@ import { CheckoutStory, checkoutDiagram, Trace, componentRole, queryNote } from 
 import { labs, roadmap } from './labs'
 import { Illustration } from './Art'
 import './styles.css'
+import './kafka.css'
 import { Flow, usePlayback } from './Flow'
+import { PatternEvidence, PatternComparison, resultOf } from './Patterns'
+import { KafkaLab } from './KafkaLab'
+import { HotKeys, SaleClock, SaleComparison } from './HotKeys'
+import { RateCompare } from './RateCompare'
+import { LiveQueue } from './LiveQueue'
 
 const repo = 'https://github.com/shbhmrzd/system-design-visualised'
+const replicationRoute = () => location.hash === '#hotkeys/replication'
+const kafkaRoute = () => location.hash === '#hotkeys/kafka' || replicationRoute()
 const labKey = () =>
-  Object.hasOwn(labs, location.hash.slice(1)) ? location.hash.slice(1) : 'outbox'
+  kafkaRoute()
+    ? 'hotkeys'
+    : Object.hasOwn(labs, location.hash.slice(1))
+      ? location.hash.slice(1)
+      : 'outbox'
 async function post(action, data, keepalive = false) {
   const response = await fetch('/api/' + action, {
     method: 'POST',
@@ -47,7 +59,7 @@ async function post(action, data, keepalive = false) {
     keepalive,
   })
   const result = await response.json()
-  if (!response.ok) throw Error(result.error)
+  if (!response.ok) throw Object.assign(Error(result.error), { status: response.status })
   return result
 }
 
@@ -134,7 +146,7 @@ function Sidebar({ slug, open, close }) {
 }
 
 function Diagram({ lab, state, open }) {
-  const show = state && (state.index > 1 || !!state.tables.Jobs)
+  const show = !!state
   return (
     <div className={'diagram ' + (lab.nodes.length === 5 ? 'five' : '')}>
       {lab.nodes.map(([type, label, desc], i) => (
@@ -151,10 +163,7 @@ function Diagram({ lab, state, open }) {
             <div
               className={
                 'link ' +
-                (lab.reverse?.includes(i) ||
-                (lab.nodes.length === 3 && lab.nodes[1][0] === 'db' && i === 1)
-                  ? 'reverse '
-                  : '') +
+                (lab.reverse?.includes(i) ? 'reverse ' : '') +
                 (show && state.active.includes(i) && state.active.includes(i + 1) ? 'flow' : '')
               }
             >
@@ -177,12 +186,20 @@ const tabIcons = {
 }
 function Inspector({ state, history, open, tab, setTab, review, busy }) {
   const tables = state.tables
-  const keysForTabs = tables.Jobs
-    ? ['Trace', ...Object.keys(tables)]
-    : [...Object.keys(tables), 'Activity']
+  const keysForTabs =
+    state.scenario === 'live'
+      ? Object.keys(tables)
+      : tables.Jobs
+        ? ['Trace', ...Object.keys(tables)]
+        : [...Object.keys(tables), 'Activity']
   const selected = keysForTabs.includes(tab) ? tab : keysForTabs[0]
   const items = tables[selected]
-  const keys = items?.length ? Object.keys(items[0]).slice(0, 6) : []
+  const keys = items?.length
+    ? Object.keys(items[0]).slice(
+        0,
+        state.scenario === 'live' || state.labKey === 'hotkeys' ? 7 : 6,
+      )
+    : []
   return (
     <section className="panel inspector">
       <div className="tabs">
@@ -220,7 +237,8 @@ function Inspector({ state, history, open, tab, setTab, review, busy }) {
               <CircleCheck />
               {h.steps[h.index - 1]}
               <span>
-                t+{h.time}s · {h.trace.length} queries
+                {state.labKey === 'aggregation' ? 'Arrival ' + h.index : 't+' + h.time + 's'} ·{' '}
+                {h.trace.length} {h.trace.length === 1 ? 'query' : 'queries'}
               </span>
               <ChevronRight />
             </button>
@@ -392,10 +410,12 @@ function Drawer({ panel, close, open, history, lab, state }) {
             Attempts count committed outcomes.
           </p>
         )}
-        <button className="btn" onClick={() => open('sql', state.index - 1)}>
-          <Code2 />
-          Inspect SQL
-        </button>
+        {state.scenario !== 'live' && (
+          <button className="btn" onClick={() => open('sql', state.index - 1)}>
+            <Code2 />
+            Inspect SQL
+          </button>
+        )}
       </>
     )
   } else if (kind === 'node') {
@@ -408,36 +428,39 @@ function Drawer({ panel, close, open, history, lab, state }) {
           {desc}
           <span>{state?.stats[arg]}</span>
         </h4>
-        <p>{jobs ? componentRole(type, state.scenario) : lab.guide[0][1]}</p>
+        <p>{jobs ? componentRole(type, state.scenario) : (lab.roles?.[arg] ?? lab.guide[0][1])}</p>
         {jobs && type === 'pool' && (
           <dl>
-            {[1, 2, 3].map((id) => {
-              const name = 'Worker ' + id
-              const job = jobs.find((j) => j.worker === name)
-              const crashed = history
-                .slice(0, state.index)
-                .some((h) => h.steps[h.index - 1] === name + ' crashes')
-              return (
-                <div key={id}>
-                  <dt>{name}</dt>
-                  <dd>{job ? 'Holds job ' + job.id : crashed ? 'Disconnected' : 'Idle'}</dd>
-                </div>
-              )
-            })}
+            {state.frames.at(-1).workers.map((w) => (
+              <div key={w.name}>
+                <dt>{w.name}</dt>
+                <dd>
+                  {w.phase}
+                  {w.jobId && ` · job ${w.jobId}`}
+                  {w.pid && ` · PID ${w.pid}`}
+                </dd>
+              </div>
+            ))}
           </dl>
         )}
-        <h4>Activity</h4>
-        {history
-          .slice(0, state.index)
-          .filter((h) => h.active.includes(arg))
-          .map((h) => (
-            <button key={h.index} className="inspect" onClick={() => open('sql', h.index - 1)}>
-              {h.steps[h.index - 1]}
-              <ArrowRight />
-            </button>
-          ))}
-        {!history.slice(0, state.index).some((h) => h.active.includes(arg)) && (
-          <p>No activity yet. Advance the scenario to see this component in action.</p>
+        {state.scenario === 'live' ? (
+          <p>Use the live event list to inspect each handoff and its SQL.</p>
+        ) : (
+          <>
+            <h4>Activity</h4>
+            {history
+              .slice(0, state.index)
+              .filter((h) => h.active.includes(arg))
+              .map((h) => (
+                <button key={h.index} className="inspect" onClick={() => open('sql', h.index - 1)}>
+                  {h.steps[h.index - 1]}
+                  <ArrowRight />
+                </button>
+              ))}
+            {!history.slice(0, state.index).some((h) => h.active.includes(arg)) && (
+              <p>No activity yet. Advance the scenario to see this component in action.</p>
+            )}
+          </>
         )}
       </>
     )
@@ -458,8 +481,8 @@ docker compose up --build`}
         <h4>Control the experiment</h4>
         <p>
           Step advances one action. Run plays the remaining steps. Opening an inspector pauses
-          playback. Reset or a scenario change creates a fresh schema. Inactive runs expire after 15
-          minutes.
+          guided playback. Live queue keeps running while you inspect it. Reset or a scenario change
+          creates a fresh schema. Inactive runs expire after 15 minutes.
         </p>
         <h4>Stop the containers</h4>
         <Sql sql="docker compose down" />
@@ -504,12 +527,17 @@ docker compose up --build`}
 
 function App() {
   const [slug, setSlug] = useState(labKey)
+  const [kafka, setKafka] = useState(kafkaRoute)
+  const [replication, setReplication] = useState(replicationRoute)
+  const [brokerStatus, setBrokerStatus] = useState('Connecting to Kafka…')
   const [history, setHistory] = useState([])
   const [cursor, setCursor] = useState(null)
-  const latest = history.at(-1)
-  const state = cursor === null ? latest : history[cursor - 1] || latest
+  const [results, setResults] = useState({})
+  const latest = history.at(-1)?.labKey === slug ? history.at(-1) : null
+  const state = !latest || cursor === null ? latest : history[cursor - 1] || latest
   const reviewing = state !== latest
   const isOutbox = slug === 'outbox'
+  const hot = slug === 'hotkeys'
   const lab = isOutbox ? checkoutDiagram(labs.outbox, state) : labs[slug]
   const stage = useRef()
   function review(index) {
@@ -526,13 +554,17 @@ function App() {
   const [panel, setPanel] = useState(null)
   const [tab, setTab] = useState('')
   const [playing, play] = useState(false)
+  const [expanded, setExpanded] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [menu, setMenu] = useState(false)
   const [collapsed, collapse] = useState(false)
+  const focusOnStart = useRef(false)
   const current = useRef(null)
   const selectedScenario = useRef()
   const sequence = useRef(0)
+  const live = state?.scenario === 'live'
+  const comparing = state?.scenario === 'compare'
   const done = state && state.index === state.steps.length
 
   const playback = usePlayback(state, playing, play, busy, next)
@@ -567,8 +599,17 @@ function App() {
         return
       }
       current.current = next.id
+      next.labKey = slug
+      if (!isOutbox && !hot && next.scenario !== 'compare' && next.index === next.steps.length) {
+        const result = resultOf(slug, next)
+        setResults((prev) => ({ ...prev, [slug]: { ...prev[slug], [next.scenario]: result } }))
+      }
       setHistory((prev) => (action === 'start' ? [next] : [...prev, next]))
-      if (next.index === next.steps.length) play(false)
+      if (
+        next.index === next.steps.length ||
+        (playing === 'claim' && next.frames.at(-1)?.workers?.every((w) => w.jobId))
+      )
+        play(false)
     } catch (e) {
       if (token === sequence.current) {
         setError(e.message)
@@ -578,11 +619,46 @@ function App() {
       if (token === sequence.current) setBusy(false)
     }
   }
+  function kill(worker) {
+    if (busy || reviewing || frame.tables || !worker.jobId) return
+    playback.pause()
+    focusLesson()
+    request('kill', { index: state.index, worker: worker.name, jobId: worker.jobId })
+  }
+  const pool = {
+    expanded,
+    toggle: () => setExpanded((v) => !v),
+    busy,
+    reviewing,
+    kill,
+    playing,
+    tryPool: () => {
+      focusLesson()
+      start('pool', 'claim')
+    },
+    recover: () => {
+      focusLesson()
+      playback.resume()
+      play(true)
+    },
+  }
   function start(scenario, auto = false) {
+    focusOnStart.current = !!scenario && scenario !== 'compare'
+    if (slug === 'limiting' && !scenario) scenario = 'compare'
+    if (scenario === 'pool') setExpanded(true)
     request('start', { lab: slug, scenario }, auto)
   }
+  useEffect(() => {
+    if (focusOnStart.current && state?.index === 1) {
+      focusOnStart.current = false
+      stage.current.scrollIntoView({ block: 'start' })
+    }
+  }, [state?.id])
   function focusLesson() {
-    if (isOutbox && stage.current.getBoundingClientRect().bottom > window.innerHeight - 80) {
+    if (
+      (isOutbox || hot) &&
+      stage.current.getBoundingClientRect().bottom > window.innerHeight - 80
+    ) {
       stage.current.scrollIntoView({ block: 'start' })
     }
   }
@@ -597,6 +673,8 @@ function App() {
   useEffect(() => {
     const change = () => {
       setSlug(labKey())
+      setKafka(kafkaRoute())
+      setReplication(replicationRoute())
       setPanel(null)
       setMenu(false)
       window.scrollTo(0, 0)
@@ -618,11 +696,19 @@ function App() {
   }, [])
   useEffect(() => {
     document.title = lab.title + ' · System Design Labs'
-    start()
-  }, [slug])
+    if (kafka) {
+      sequence.current++
+      play(false)
+      setHistory([])
+      setBusy(false)
+      setError('')
+      if (current.current) post('close', { id: current.current }).catch(() => {})
+      current.current = null
+    } else start()
+  }, [slug, kafka])
   useEffect(() => {
     if (!playing || busy || !state || done || playback.frame) return
-    const timer = setTimeout(next, 2100)
+    const timer = setTimeout(next, 3600)
     return () => clearTimeout(timer)
   }, [playing, busy, state])
   return (
@@ -642,9 +728,19 @@ function App() {
         >
           <PanelLeft />
         </button>
-        <div className={'connection ' + (error ? 'offline' : '')}>
+        <div
+          className={
+            'connection ' + ((kafka ? brokerStatus !== 'Kafka connected' : error) ? 'offline' : '')
+          }
+        >
           <i />
-          {error ? 'Check connection' : state ? 'PostgreSQL connected' : 'Connecting…'}
+          {kafka
+            ? brokerStatus
+            : error
+              ? 'Check connection'
+              : state
+                ? 'PostgreSQL connected'
+                : 'Connecting…'}
         </div>
         <a
           href={repo}
@@ -667,170 +763,277 @@ function App() {
           <div className="heading">
             <div>
               <h1>{lab.title}</h1>
-              <p>{lab.subtitle}</p>
+              <p>
+                {replication
+                  ? 'Each order lives on three Kafka brokers. What happens to the next sale when the leader goes offline?'
+                  : kafka
+                    ? 'Watch a real Kafka group handle a shoe sale. Add a consumer, kill the owner of P0, then see where its orders go.'
+                    : lab.subtitle}
+              </p>
             </div>
             <button className="btn guide" onClick={() => open('guide')}>
               <BookOpen />
               Lab guide
             </button>
           </div>
-          {error && (
-            <div role="alert">
-              {error}
-              <button
-                className="btn"
-                onClick={() => start(state?.scenario || selectedScenario.current)}
-              >
-                Reconnect
-              </button>
+          {hot && (
+            <div className="hot-modes">
+              <a href="#hotkeys" aria-current={!kafka ? 'page' : undefined}>
+                Guided sale
+              </a>
+              <a href="#hotkeys/kafka" aria-current={kafka && !replication ? 'page' : undefined}>
+                <Activity /> Live Kafka
+              </a>
+              <a href="#hotkeys/replication" aria-current={replication ? 'page' : undefined}>
+                Replication
+              </a>
             </div>
           )}
-          {isOutbox && <CheckoutStory scenario={state?.scenario} choose={choose} busy={busy} />}
-          <section className="panel stage" ref={stage}>
-            <div className="toolbar">
-              <label className="picker">
-                <span>Scenario</span>
-                <div>
-                  <select
-                    aria-label="Scenario"
-                    disabled={!state || busy}
-                    value={state?.scenario || ''}
-                    onChange={(e) => {
-                      focusLesson()
-                      start(e.target.value)
-                    }}
-                  >
-                    {state ? (
-                      Object.entries(state.scenarios).map(([id, label]) => (
-                        <option key={id} value={id}>
-                          {label}
-                        </option>
-                      ))
-                    ) : (
-                      <option value="">Loading…</option>
-                    )}
-                  </select>
-                  <ChevronDown />
-                </div>
-              </label>
-              <div className="controls">
-                <button
-                  className="reset"
-                  disabled={busy}
-                  onClick={() => start(state?.scenario || selectedScenario.current)}
-                >
-                  <RotateCcw />
-                  Reset
-                </button>
-                {isOutbox && (
+          {kafka ? (
+            <KafkaLab replication={replication} post={post} onStatus={setBrokerStatus} />
+          ) : (
+            <>
+              {error && (
+                <div role="alert">
+                  {error}
                   <button
-                    className="btn back"
-                    title="Review previous step"
-                    aria-label="Previous step"
-                    disabled={!state || state.index === 1 || busy}
-                    onClick={() => review(state.index - 1)}
+                    className="btn"
+                    onClick={() => start(state?.scenario || selectedScenario.current)}
                   >
-                    <StepBack />
+                    Reconnect
                   </button>
-                )}
-                <button
-                  className="btn"
-                  disabled={busy || playing || done || !state || !!error}
-                  onClick={() => {
-                    focusLesson()
-                    next()
-                  }}
-                >
-                  <StepForward />
-                  Step
-                </button>
-                <button
-                  className="btn primary"
-                  disabled={!state || !!error || (!playing && busy)}
-                  onClick={() => {
-                    if (!playing) focusLesson()
-                    if (playing) playback.pause()
-                    else if (done) start(state.scenario, true)
-                    else {
-                      if (playback.paused) playback.resume()
-                      else if (playback.frame) playback.seek()
-                      play(true)
-                    }
-                  }}
-                >
-                  {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-                  {playing ? 'Pause' : done ? 'Replay' : 'Run'}
-                </button>
-              </div>
-            </div>
-            {reviewing && (
-              <div className="reviewing">
-                Reviewing step {state.index} · Database at step {latest.index}
-                <button onClick={() => review(latest.index)}>
-                  Return to latest <ArrowRight />
-                </button>
-              </div>
-            )}
-            {isOutbox && playback.frame ? (
-              <Flow state={state} lab={lab} open={open} playback={playback} Sql={Sql} />
-            ) : (
-              <Diagram state={state} lab={lab} open={open} />
-            )}
-            <div className="step">
-              {state ? (
-                <>
-                  <div className="step-count">
-                    Step {state.index} of {state.steps.length}
-                    <div>
-                      {state.steps.map((s, i) => (
-                        <i key={s + i} title={s} className={i < state.index ? 'filled' : ''} />
-                      ))}
-                    </div>
-                  </div>
-                  <div className="description" aria-live="polite">
-                    <strong>{state.steps[state.index - 1]}</strong>
-                    <p>{state.detail}</p>
-                    {state.preview && (
-                      <p className="preview">
-                        <b>Up next</b> {state.preview}
-                      </p>
-                    )}
-                    {state.takeaway && (
-                      <p className="preview">
-                        <b>What this means</b> {state.takeaway}
-                      </p>
-                    )}
-                    {done && ['direct', 'recovery'].includes(state.scenario) && (
+                </div>
+              )}
+              {isOutbox && <CheckoutStory scenario={state?.scenario} choose={choose} busy={busy} />}
+              <section className="panel stage" ref={stage}>
+                <div className={!isOutbox && !comparing ? 'toolbar pattern-toolbar' : 'toolbar'}>
+                  {hot && state ? (
+                    <SaleClock state={state} />
+                  ) : (
+                    <label className="picker">
+                      <span>Scenario</span>
+                      <div>
+                        <select
+                          aria-label="Scenario"
+                          disabled={!state || busy}
+                          value={state?.scenario || ''}
+                          onChange={(e) => {
+                            focusLesson()
+                            start(e.target.value)
+                          }}
+                        >
+                          {state ? (
+                            Object.entries(
+                              isOutbox
+                                ? { ...state.scenarios, live: 'Live queue' }
+                                : state.scenarios,
+                            ).map(([id, label]) => (
+                              <option key={id} value={id}>
+                                {label}
+                              </option>
+                            ))
+                          ) : (
+                            <option value="">Loading…</option>
+                          )}
+                        </select>
+                        <ChevronDown />
+                      </div>
+                    </label>
+                  )}
+                  <div className="controls">
+                    <button
+                      className="reset"
+                      disabled={busy}
+                      onClick={() => start(state?.scenario || selectedScenario.current)}
+                    >
+                      <RotateCcw />
+                      Reset
+                    </button>
+                    {isOutbox && !live && (
                       <button
-                        className="compare"
-                        onClick={() => choose(state.scenario === 'direct' ? 'recovery' : 'direct')}
+                        className="btn live-entry"
+                        onClick={() => start('live')}
+                        disabled={busy}
                       >
-                        Try the same crash {state.scenario === 'direct' ? 'with' : 'without'} an
-                        outbox <ArrowRight />
+                        <Activity /> Live queue
                       </button>
                     )}
+                    {!live && !comparing && (
+                      <>
+                        <button
+                          className="btn back"
+                          title="Review previous step"
+                          aria-label="Previous step"
+                          disabled={!state || state.index === 1 || busy}
+                          onClick={() => review(state.index - 1)}
+                        >
+                          <StepBack />
+                        </button>
+                        <button
+                          className="btn"
+                          disabled={busy || playing || done || !state || !!error}
+                          onClick={() => {
+                            focusLesson()
+                            next()
+                          }}
+                        >
+                          <StepForward />
+                          {hot && state?.index === 4
+                            ? 'Add 4 workers'
+                            : hot && state?.index === 5
+                              ? 'Split hot key'
+                              : 'Step'}
+                        </button>
+                        <button
+                          className="btn primary"
+                          disabled={!state || !!error || (!playing && busy)}
+                          onClick={() => {
+                            if (!playing) focusLesson()
+                            if (playing) playback.pause()
+                            else if (done) start(state.scenario, true)
+                            else {
+                              if (playback.paused) playback.resume()
+                              else if (playback.frame) playback.seek()
+                              play(true)
+                            }
+                          }}
+                        >
+                          {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+                          {playing ? 'Pause' : done ? 'Replay' : 'Run'}
+                        </button>
+                      </>
+                    )}
+                    {live && (
+                      <span className="live-label">
+                        <i />
+                        Real time
+                      </span>
+                    )}
                   </div>
-                  <button onClick={() => open('sql', state.index - 1)}>
-                    <Code2 />
-                    {isOutbox ? 'SQL details' : 'View SQL'}
-                  </button>
-                </>
-              ) : (
-                <p>{error ? 'Waiting for PostgreSQL…' : 'Preparing tables…'}</p>
+                </div>
+                {comparing ? (
+                  <RateCompare
+                    key={state.id}
+                    initial={state}
+                    post={post}
+                    Drawer={Drawer}
+                    lab={lab}
+                    reset={() => start('compare')}
+                  />
+                ) : live ? (
+                  <LiveQueue
+                    key={state.id}
+                    initial={state}
+                    lab={lab}
+                    post={post}
+                    Sql={Sql}
+                    Inspector={Inspector}
+                    Drawer={Drawer}
+                    reset={() => start('live')}
+                  />
+                ) : (
+                  <>
+                    {reviewing && (
+                      <div className="reviewing">
+                        Reviewing step {state.index} · Database at step {latest.index}
+                        <button onClick={() => review(latest.index)}>
+                          Return to latest <ArrowRight />
+                        </button>
+                      </div>
+                    )}
+                    {hot ? (
+                      state && <HotKeys key={state.id} state={state} pause={playback.pause} />
+                    ) : isOutbox && playback.frame ? (
+                      <Flow
+                        state={state}
+                        lab={lab}
+                        open={open}
+                        playback={playback}
+                        Sql={Sql}
+                        pool={pool}
+                      />
+                    ) : (
+                      <Diagram state={state} lab={lab} open={open} />
+                    )}
+                    {!isOutbox && !hot && state && <PatternEvidence slug={slug} state={state} />}
+                    <div className="step">
+                      {state ? (
+                        <>
+                          <div className="step-count">
+                            Step {state.index} of {state.steps.length}
+                            <div>
+                              {state.steps.map((s, i) => (
+                                <i
+                                  key={s + i}
+                                  title={s}
+                                  className={i < state.index ? 'filled' : ''}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          <div className="description" aria-live="polite">
+                            <strong>{state.steps[state.index - 1]}</strong>
+                            <p>{state.detail}</p>
+                            {state.preview && (
+                              <p className="preview">
+                                <b>Up next</b> {state.preview}
+                              </p>
+                            )}
+                            {state.takeaway && (
+                              <p className="preview">
+                                <b>What this means</b> {state.takeaway}
+                              </p>
+                            )}
+                            {done && ['direct', 'recovery'].includes(state.scenario) && (
+                              <button
+                                className="compare"
+                                onClick={() =>
+                                  choose(state.scenario === 'direct' ? 'recovery' : 'direct')
+                                }
+                              >
+                                Try the same crash{' '}
+                                {state.scenario === 'direct' ? 'with' : 'without'} an outbox{' '}
+                                <ArrowRight />
+                              </button>
+                            )}
+                          </div>
+                          <button onClick={() => open('sql', state.index - 1)}>
+                            <Code2 />
+                            {isOutbox ? 'SQL details' : 'View SQL'}
+                          </button>
+                        </>
+                      ) : (
+                        <p>{error ? 'Waiting for PostgreSQL…' : 'Preparing tables…'}</p>
+                      )}
+                    </div>
+                    {hot && state && history.length >= 5 && (
+                      <SaleComparison history={history} state={state} review={review} busy={busy} />
+                    )}
+                    {!isOutbox && !hot && done && (
+                      <PatternComparison
+                        slug={slug}
+                        results={results[slug]}
+                        state={state}
+                        busy={busy}
+                        compare={(scenario) => start(scenario, true)}
+                      />
+                    )}
+                  </>
+                )}
+              </section>
+              {state && !live && !comparing && (
+                <Inspector
+                  key={state.id}
+                  review={review}
+                  busy={busy}
+                  state={snapshot}
+                  history={visibleHistory}
+                  open={open}
+                  tab={tab}
+                  setTab={setTab}
+                />
               )}
-            </div>
-          </section>
-          {state && (
-            <Inspector
-              key={state.id}
-              review={review}
-              busy={busy}
-              state={snapshot}
-              history={visibleHistory}
-              open={open}
-              tab={tab}
-              setTab={setTab}
-            />
+            </>
           )}
         </div>
       </main>

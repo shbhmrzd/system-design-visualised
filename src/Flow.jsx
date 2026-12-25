@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ChevronLeft,
+  ChevronDown,
   ChevronRight,
   Code2,
   Database,
@@ -12,6 +13,7 @@ import {
   RotateCcw,
   TriangleAlert,
 } from 'lucide-react'
+import { WorkerPool } from './WorkerPool'
 import { Illustration } from './Art'
 import './flow.css'
 
@@ -28,7 +30,7 @@ export function usePlayback(state, playing, play, busy, next) {
   const latestNext = useRef()
   latestNext.current = next
   const hasNext = index + 1 < frames.length
-  const duration = frames.length > 1 ? 4400 : 7500
+  const duration = playing === 'claim' ? 2300 : frames.length > 1 ? 4400 : 7500
 
   function seek(i = 0, freeze = false) {
     setPosition((prev) => ({ step: state, index: i, cycle: prev.cycle + 1 }))
@@ -59,24 +61,28 @@ export function usePlayback(state, playing, play, busy, next) {
   return { key, frame, index, paused, seek, pause, resume: () => setPaused(false) }
 }
 
-function packetText({ action, payload }) {
-  if (action === 'Disconnect') return 'Offline'
+function packetText({ action, payload, from }) {
+  if (action === 'Disconnect')
+    return from.startsWith('Worker ') ? 'W' + from.slice(-1) + ' offline' : 'Offline'
   if (action === 'Rejected') return 'Rejected'
   if (action === 'Timeout') return 'Timeout'
   if (action === 'Poll') return 'Poll'
-  if (payload.order_ids) return payload.order_ids.length + ' orders'
+  if (payload.order_ids)
+    return payload.order_ids.length === 1
+      ? '#' + payload.order_ids[0]
+      : payload.order_ids.length + ' orders'
   if (action === 'Mark sent' || action === 'Record failure') return 'Job ' + payload.job_id
   return '#' + payload.order_id
 }
 
 const component = (actor) => (actor.startsWith('Worker ') ? 'Worker pool' : actor)
-function AnimatedDiagram({ lab, frame, open }) {
+export function AnimatedDiagram({ lab, frame, open, pool }) {
   const find = (name) => lab.nodes.findIndex(([, label]) => label === component(name))
-  const from = find(frame.from)
-  const to = find(frame.to)
+  const from = frame.idle ? -1 : find(frame.from)
+  const to = frame.idle ? -1 : find(frame.to)
   const stopped = frame.action === 'Disconnect'
   const backwards = from > to
-  const failed = stopped || ['Rejected', 'Timeout', 'Rollback'].includes(frame.action)
+  const packets = frame.packets ?? [frame]
   return (
     <div className={'diagram moving ' + (lab.nodes.length === 5 ? 'five' : '')}>
       {lab.nodes.map(([type, label], i) => {
@@ -91,12 +97,20 @@ function AnimatedDiagram({ lab, frame, open }) {
                 'device',
                 source ? 'source' : '',
                 target ? 'target' : '',
-                source && stopped ? 'stopped' : '',
+                source && stopped && type !== 'pool' ? 'stopped' : '',
               ].join(' ')}
-              onClick={() => open('node', i)}
+              aria-expanded={type === 'pool' ? pool.expanded : undefined}
+              onClick={type === 'pool' ? pool.toggle : () => open('node', i)}
             >
-              <Illustration type={type} />
-              <strong>{label}</strong>
+              <Illustration type={type} frame={frame} />
+              {type === 'pool' ? (
+                <strong className="pool-label">
+                  {label}
+                  <ChevronDown />
+                </strong>
+              ) : (
+                <strong>{label}</strong>
+              )}
               <small>{frame.stats[i]}</small>
             </button>
             {lab.edges[i] && (
@@ -106,16 +120,25 @@ function AnimatedDiagram({ lab, frame, open }) {
                 <ChevronRight size={14} />
               </div>
             )}
-            {source && (
-              <div
-                aria-hidden="true"
-                className={'packet ' + (stopped ? 'interrupted' : failed ? 'rejected' : '')}
-                style={{ '--end': (to - from) * 100 + 50 + '%' }}
-              >
-                {failed ? <TriangleAlert size={12} /> : <span />}
-                {packetText(frame)}
-              </div>
-            )}
+            {packets
+              .filter((p) => find(p.from) === i)
+              .map((packet) => {
+                const interrupted = packet.action === 'Disconnect'
+                const failed =
+                  interrupted ||
+                  ['Rejected', 'Timeout', 'Rollback', 'Record failure'].includes(packet.action)
+                return (
+                  <div
+                    key={packet.seq ?? 'step'}
+                    aria-hidden="true"
+                    className={'packet ' + (interrupted ? 'interrupted' : failed ? 'rejected' : '')}
+                    style={{ '--end': (find(packet.to) - i) * 100 + 50 + '%' }}
+                  >
+                    {failed ? <TriangleAlert size={12} /> : <span />}
+                    {packetText(packet)}
+                  </div>
+                )
+              })}
           </div>
         )
       })}
@@ -153,7 +176,7 @@ function Delta({ change }) {
     </div>
   )
 }
-function TableChanges({ frame }) {
+export function TableChanges({ frame }) {
   const { changes, locks, notice } = frame
   return (
     <section className="changes">
@@ -186,7 +209,7 @@ function TableChanges({ frame }) {
   )
 }
 
-function Statements({ queries, Sql }) {
+export function Statements({ queries, Sql }) {
   return (
     <section className="executed">
       <h4>
@@ -226,7 +249,7 @@ function Statements({ queries, Sql }) {
   )
 }
 
-export function Flow({ state, lab, open, playback, Sql }) {
+export function Flow({ state, lab, open, playback, Sql, pool }) {
   const { frame, paused, seek, index, pause, resume } = playback
   const { from, to, payload, start, end } = frame
   const multi = state.frames.length > 1
@@ -236,7 +259,15 @@ export function Flow({ state, lab, open, playback, Sql }) {
         key={playback.key}
         style={{ '--result': Math.max(1.25, 0.26 + 0.46 * (end - start)) + 0.12 + 's' }}
       >
-        <AnimatedDiagram lab={lab} frame={frame} open={open} />
+        <AnimatedDiagram lab={lab} frame={frame} open={open} pool={pool} />
+        {frame.workers && lab.nodes.some((n) => n[0] === 'pool') && (
+          <WorkerPool
+            {...pool}
+            frame={frame}
+            scenario={state.scenario}
+            details={() => open('node', 2)}
+          />
+        )}
         <div className="handoff">
           <div className="route">
             <b>{from}</b>

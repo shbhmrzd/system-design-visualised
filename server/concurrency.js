@@ -1,8 +1,15 @@
 // Every action runs against the same isolated database schema as the inspector.
-const step = (title, detail, active, execute) => ({ title, detail, active, execute })
+const step = (title, detail, active, execute, preview, takeaway) => ({
+  title,
+  detail,
+  active,
+  execute,
+  preview,
+  takeaway,
+})
 
 export const consumer = {
-  scenarios: { safe: 'Idempotent consumer', naive: 'No deduplication' },
+  scenarios: { naive: 'No deduplication', safe: 'Unique receipt' },
   ddl: `CREATE TABLE accounts (id int PRIMARY KEY, balance int NOT NULL);
 CREATE TABLE receipts (message_id text PRIMARY KEY);
 CREATE TABLE deliveries (attempt int GENERATED ALWAYS AS IDENTITY, message_id text);`,
@@ -23,9 +30,9 @@ ON CONFLICT DO NOTHING RETURNING message_id;`)
     }
     return [
       step(
-        'Credit issued',
-        'A new account starts at zero. Message m-42 requests a credit of 50.',
-        [0],
+        'One return, one refund request',
+        'Maya returns her shoes. The store sends one refund message, m-42, for $50 in store credit. Her balance starts at $0.',
+        [2],
         (s) => s.query('Setup', 'INSERT INTO accounts VALUES (1, 0);'),
       ),
       step(
@@ -33,14 +40,19 @@ ON CONFLICT DO NOTHING RETURNING message_id;`)
         'The consumer commits the credit. The broker has no acknowledgment and will redeliver m-42.',
         [0, 1, 2],
         deliver,
+        'The credit commits, but the reply to the broker is lost. Who knows the refund succeeded?',
       ),
       step(
         safe ? 'Duplicate ignored' : 'Double credit',
         safe
           ? 'The unique receipt already exists. RETURNING yields no rows, so the consumer skips the credit.'
           : 'Without a receipt, the same message adds another 50. Switch scenarios to protect the balance.',
-        [1, 2],
+        [0, 1, 2],
         deliver,
+        'The broker sends m-42 again. What balance should Maya see?',
+        safe
+          ? 'Save the message ID and the credit in one transaction. A retry can then safely do nothing.'
+          : 'Both deliveries committed. Use a unique message receipt to turn the second delivery into a no-op.',
       ),
     ]
   },
@@ -91,7 +103,7 @@ export const isolation = {
     return [
       step(
         'Session A opens a transaction',
-        'The first read sees ten units in stock. Leave this transaction open while another session writes.',
+        'A stock report reads 10 pairs of shoes for its summary. It will read the same item again for the detail page.',
         [0, 1],
         async (s) => {
           await s.query('Setup', seed)
@@ -112,6 +124,7 @@ export const isolation = {
           await s.query('Session B', update)
           await observe(s, 'Session B')
         },
+        'A shopper buys one pair while the report stays open. What will the database show?',
       ),
       step(
         'Session A reads again',
@@ -120,6 +133,7 @@ export const isolation = {
           : 'A new statement gets a fresh snapshot. A sees nine units in the same transaction.',
         [0, 1],
         (s) => observe(s, 'Session A'),
+        'The report reads the same item again. Will the detail page show 10 or 9?',
       ),
       step(
         'Session A commits',
@@ -129,13 +143,17 @@ export const isolation = {
           await s.query('Session A', 'COMMIT;')
           await observe(s, 'Session A')
         },
+        'After the report commits, which count will a new query see?',
+        stable
+          ? 'Use one repeatable-read transaction when every page of a report needs the same snapshot.'
+          : 'Read committed lets each statement see newer data. Two queries in one report can disagree.',
       ),
     ]
   },
 }
 
 export const optimistic = {
-  scenarios: { guarded: 'Version check', unprotected: 'Blind write' },
+  scenarios: { unprotected: 'Blind write', guarded: 'Version check' },
   ddl: stock,
   snapshot: inventory,
   plan(mode) {
@@ -152,7 +170,7 @@ WHERE sku = 'A'${guarded ? ' AND version = $2' : ''} RETURNING *;`,
     const steps = [
       step(
         'Two buyers read the same stock',
-        'Each session plans to buy one unit. Both compute nine remaining from the same version.',
+        'Maya and Leo each buy a pair. Both checkouts read 10 pairs at version 1 and plan to write 9. Two sales should leave 8.',
         [0, 1, 2],
         async (s) => {
           await s.query('Setup', seed)
@@ -165,6 +183,7 @@ WHERE sku = 'A'${guarded ? ' AND version = $2' : ''} RETURNING *;`,
         'The first sale commits. The stock version advances from 1 to 2.',
         [0, 1],
         (s) => buy(s, 'Session A'),
+        'Maya checks out first. What happens to the version number?',
       ),
       step(
         guarded ? 'Stale write rejected' : 'One sale lost',
@@ -173,6 +192,10 @@ WHERE sku = 'A'${guarded ? ' AND version = $2' : ''} RETURNING *;`,
           : 'B overwrites the stock with nine. Two sales have reduced the inventory by only one unit.',
         [1, 2],
         (s) => buy(s, 'Session B'),
+        'Leo still has version 1. Will PostgreSQL accept his old calculation?',
+        guarded
+          ? undefined
+          : 'Both writes succeeded, but one sale disappeared from the count. Make the version part of the write condition.',
       ),
     ]
     if (guarded)
@@ -185,6 +208,8 @@ WHERE sku = 'A'${guarded ? ' AND version = $2' : ''} RETURNING *;`,
             await observe(s, 'Session B')
             await buy(s, 'Session B')
           },
+          'Leo reads the new count. What should he write this time?',
+          'Zero updated rows signal a conflict. Read again and recalculate before retrying.',
         ),
       )
     return steps
@@ -210,7 +235,7 @@ SELECT $1, pg_try_advisory${disconnect ? '' : '_xact'}_lock(
     return [
       step(
         'Node A becomes leader',
-        'A requests an advisory lock. Only one session may hold this exclusive key at a time.',
+        'Two schedulers want to send the nightly stock report. Node A acquires the exclusive lock for report 42.',
         [0, 1],
         async (s) => {
           if (!disconnect) await s.query('Node A', 'BEGIN;')
@@ -222,6 +247,7 @@ SELECT $1, pg_try_advisory${disconnect ? '' : '_xact'}_lock(
         'The nonblocking call returns false immediately. B can continue doing other work.',
         [1, 2],
         (s) => run(s, 'Node B'),
+        'Can Node B acquire the same key while A holds it?',
       ),
       step(
         disconnect ? 'Node A disconnects' : 'Node A commits',
@@ -230,6 +256,9 @@ SELECT $1, pg_try_advisory${disconnect ? '' : '_xact'}_lock(
           : 'Transaction-level locks expire at commit. The session stays connected.',
         [0, 1],
         (s) => (disconnect ? s.crash('Node A') : s.query('Node A', 'COMMIT;')),
+        disconnect
+          ? 'Node A loses its database connection. Who holds the key next?'
+          : 'Node A commits but stays connected. Does it still hold the key?',
       ),
       step(
         'Node B takes over',
@@ -238,6 +267,10 @@ SELECT $1, pg_try_advisory${disconnect ? '' : '_xact'}_lock(
           : 'B wins the next round. Its autocommit statement releases the transaction lock immediately.',
         [1, 2],
         (s) => run(s, 'Node B'),
+        'Node B tries again. Will a lock remain after its statement finishes?',
+        disconnect
+          ? 'Session ownership lasts until unlock or disconnect. A new leader must explicitly acquire the free key.'
+          : 'Protect short tasks with a transaction lock. B must keep a transaction open if it needs the lock for more than one statement.',
       ),
     ]
   },
@@ -247,7 +280,13 @@ SELECT $1, pg_try_advisory${disconnect ? '' : '_xact'}_lock(
       WHERE locktype='advisory' AND classid=current_schema()::regnamespace::oid AND objid=42`)
     return {
       tables: { Election, Locks },
-      stats: ['Candidate A', `${Locks.length} active locks`, 'Candidate B'],
+      stats: ['Node A', 'PostgreSQL', 'Node B'].map((actor) => {
+        if (actor === 'PostgreSQL') return Locks.length ? 'Key 42 locked' : 'Key 42 free'
+        const client = s.clients.get(actor)
+        if (Locks.some((l) => l.pid === client?.processID)) return 'Holds key 42'
+        if (!client && actor === 'Node A') return 'Disconnected'
+        return 'No lock'
+      }),
     }
   },
 }

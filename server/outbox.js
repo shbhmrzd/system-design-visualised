@@ -1,4 +1,5 @@
 import { capture } from './transfer.js'
+import { planPool, workerSnapshot } from './worker-pool.js'
 
 const ddl = `CREATE TABLE orders (
   id int PRIMARY KEY,
@@ -36,9 +37,9 @@ CREATE TABLE reservations (
   pairs int NOT NULL
 );`
 
-const write = `WITH saved AS (
+const write = (batch) => `WITH saved AS (
   INSERT INTO orders (id, state) VALUES
-    (1042, 'created'), (1043, 'paid'), (1044, 'shipped')
+    (1042, 'created'), (1043, '${batch ? 'created' : 'paid'}'), (1044, '${batch ? 'created' : 'shipped'}')
   RETURNING id, state
 )
 INSERT INTO jobs (order_id, event_type)
@@ -59,19 +60,21 @@ const ack = `UPDATE jobs SET status = 'sent',
   attempts = attempts + 1, last_error = NULL
 WHERE id = $1 RETURNING *;`
 
-const fail = `UPDATE jobs
+const fail = (base) => `UPDATE jobs
 SET attempts = attempts + 1,
     status = CASE WHEN attempts + 1 >= 3 THEN 'dead'
                   ELSE 'retry' END,
-    available_at = $2 + (1 << attempts),
+    available_at = $2 + (${base} << attempts),
     last_error = 'Broker rejected event'
 WHERE id = $1 RETURNING *;`
 
-async function take(s, worker) {
+async function take(s, worker, expectedId) {
   await s.query(worker, 'BEGIN;')
   const [job] = await s.query(worker, claim, [s.time])
   if (!job) throw new Error('Expected a runnable job')
-  s.locks.set(worker, job)
+  if (expectedId && job.id !== expectedId) throw new Error('Unexpected job selected by PostgreSQL')
+  s.offline.delete(worker)
+  s.locks.set(worker, { ...job, published: false })
   await capture(s, {
     from: 'PostgreSQL',
     to: worker,
@@ -82,6 +85,7 @@ async function take(s, worker) {
 async function send(s, worker) {
   const job = s.locks.get(worker)
   const [message] = await s.query('Broker', publish, [job.id, job.event_type, job.order_id, worker])
+  job.published = true
   await capture(s, {
     from: worker,
     to: 'Message broker',
@@ -106,7 +110,11 @@ async function finish(s, worker, failed = false) {
         'The broker rejected this attempt before saving the message. The job is still locked until the worker records the failure.',
     })
   }
-  const [updated] = await s.query(worker, failed ? fail : ack, failed ? [id, s.time] : [id])
+  const [updated] = await s.query(
+    worker,
+    failed ? fail(s.retryBase ?? 1) : ack,
+    failed ? [id, s.time] : [id],
+  )
   await s.query(worker, 'COMMIT;')
   s.locks.delete(worker)
   await capture(s, {
@@ -133,6 +141,7 @@ async function disconnect(s, actor) {
   const job = s.locks.get(actor)
   await s.crash(actor)
   s.locks.delete(actor)
+  if (job) s.offline.set(actor, job)
   await capture(s, {
     from: actor,
     to: actor,
@@ -150,11 +159,15 @@ async function disconnect(s, actor) {
 
 // The warehouse consumes the order.created subscription in broker order.
 // This example store sells one item, one pair per order.
-async function reserve(s) {
+async function reserve(s, after) {
   const events = await s.query(
     'Warehouse',
-    `SELECT job_id, order_id FROM messages
+    after !== undefined
+      ? `SELECT job_id, order_id FROM messages
+WHERE event_type = 'order.created' AND seq > $1 ORDER BY seq LIMIT 1;`
+      : `SELECT job_id, order_id FROM messages
 WHERE event_type = 'order.created' ORDER BY seq;`,
+    after !== undefined ? [after] : [],
   )
   if (!events.length) {
     await capture(s, {
@@ -286,6 +299,9 @@ VALUES (1042, 'order.created') RETURNING *;`,
   )
 }
 
+export const operations = { take, send, finish, disconnect, reserve }
+const warehouseModes = ['direct', 'recovery', 'duplicate', 'pool', 'live']
+
 function plan(mode) {
   const rollback = mode === 'rollback'
   const steps = []
@@ -306,7 +322,7 @@ function plan(mode) {
     [0, 1],
     async (s) => {
       await s.query('Order service', 'BEGIN;')
-      const jobs = await s.query('Order service', write)
+      const jobs = await s.query('Order service', write(mode === 'pool'))
       await s.query('Order service', rollback ? 'ROLLBACK;' : 'COMMIT;')
       await capture(s, {
         from: 'Order service',
@@ -319,6 +335,15 @@ function plan(mode) {
       })
     },
   )
+  if (mode === 'pool') {
+    const jobs = [1, 2, 3].map((id) => ({
+      id,
+      order_id: 1041 + id,
+      status: 'pending',
+      available_at: 0,
+    }))
+    return [...steps, ...planPool({ jobs }, operations)]
+  }
   if (rollback) {
     add(
       'A worker will poll the queue. Compare its result with the rows returned by the earlier insert.',
@@ -506,8 +531,21 @@ function plan(mode) {
 export const outbox = {
   ddl,
   plan,
+  interrupt(s, worker) {
+    return planPool(
+      {
+        jobs: s.lastSnapshot.committed.jobs,
+        held: s.locks,
+        offline: s.offline,
+        killed: worker,
+        warehouse: warehouseModes.includes(s.scenario),
+      },
+      operations,
+    )
+  },
   scenarios: {
     recovery: 'With outbox',
+    pool: 'Worker pool',
     direct: 'Without outbox',
     happy: 'Happy path',
     contention: 'Lock contention',
@@ -522,13 +560,16 @@ export const outbox = {
     const owners = new Map([...s.locks].map(([worker, job]) => [job.id, worker]))
     const messages = await s.read('SELECT * FROM messages ORDER BY seq')
     const orders = await s.read('SELECT * FROM orders ORDER BY id')
-    const checkout = ['direct', 'recovery', 'duplicate'].includes(s.scenario)
+    const checkout = warehouseModes.includes(s.scenario)
     const reservations = checkout ? await s.read('SELECT * FROM reservations ORDER BY job_id') : []
-    const warehouse = reservations.length ? '1 pair reserved' : 'No reservation'
+    const warehouse = reservations.length
+      ? `${reservations.length} ${reservations.length === 1 ? 'pair' : 'pairs'} reserved`
+      : 'No reservation'
     const service = s.clients.has('Order service') ? 'Order saved' : 'Offline'
     const broker = `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}`
     return {
       committed: { orders, jobs, messages, reservations },
+      workers: workerSnapshot(s),
       tables: {
         Jobs: jobs.map((j) => ({
           id: j.id,
@@ -536,6 +577,7 @@ export const outbox = {
           status: owners.has(j.id) ? 'locked' : j.status,
           attempts: j.attempts,
           worker: owners.get(j.id) ?? null,
+          ...(s.scenario === 'live' ? { available_at: j.available_at } : {}),
           next_retry: j.status === 'retry' ? `t+${j.available_at}s` : null,
           order_id: j.order_id,
           last_error: j.last_error,

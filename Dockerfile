@@ -14,6 +14,7 @@ COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY server server
 COPY tests tests
+RUN install -d -o node -g node /lab-control && touch /lab-control/.initialized
 USER node
 EXPOSE 3000
 CMD ["node","server/index.js"]

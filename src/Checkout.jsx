@@ -21,11 +21,22 @@ export function checkoutDiagram(lab, state) {
       reverse: restarted ? [] : [0],
     }
   }
-  if (scenario === 'recovery' || scenario === 'duplicate') {
+  if (
+    scenario === 'recovery' ||
+    scenario === 'duplicate' ||
+    scenario === 'pool' ||
+    scenario === 'live'
+  ) {
     const recording = state.trace.some((t) => t.command === 'UPDATE') && state.active.includes(1)
     return {
       ...lab,
-      nodes: [service, db, workers, broker, warehouse],
+      nodes: [
+        service,
+        db,
+        scenario === 'live' ? ['pool', 'Worker pool', 'Independent sessions'] : workers,
+        broker,
+        warehouse,
+      ],
       edges: ['Write', recording ? 'Mark sent' : 'Claim', 'Publish', 'Deliver'],
       reverse: recording ? [1] : [],
     }
@@ -118,7 +129,7 @@ export function queryNote({ actor, sql, rows, rowCount, error }) {
       : 'Count the failed attempt. Each left shift doubles the delay in seconds. On the third failure the job leaves the retry queue.'
   if (sql.startsWith('SELECT job_id'))
     return rowCount
-      ? `The warehouse reads only order.created messages. It received ${rowCount} ${rowCount === 1 ? 'copy' : 'copies'} of job 1.`
+      ? `The warehouse reads only order.created messages. It received ${rowCount} ${rowCount === 1 ? 'delivery' : 'deliveries'} for ${new Set(rows.map((r) => r.job_id)).size} distinct job IDs.`
       : 'The broker has no order.created message. The warehouse has nothing to reserve.'
   if (sql.startsWith('INSERT INTO reservations'))
     return rowCount

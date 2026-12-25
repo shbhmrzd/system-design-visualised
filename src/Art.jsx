@@ -137,7 +137,30 @@ function Database() {
     </>
   )
 }
-function Workers() {
+function Workers({ frame }) {
+  const count = frame?.workers?.length ?? 3
+  const scale = count > 4 ? 0.34 : count === 4 ? 0.45 : count < 3 ? 0.55 : 0.53
+  const locations =
+    count === 3
+      ? [
+          [31, 0],
+          [0, 49],
+          [62, 49],
+        ]
+      : Array.from({ length: count }, (_, i) => {
+          const cols = count === 1 ? 1 : count > 4 ? 3 : 2
+          return [
+            65 - cols * 65 * scale + (i % cols) * 130 * scale,
+            (count <= 2 ? 24 : 6) + Math.floor(i / cols) * 54,
+          ]
+        })
+  if (!count)
+    return (
+      <g opacity=".32" transform="translate(22 16) scale(.68)">
+        <Appliance teal />
+      </g>
+    )
+
   return (
     <>
       <defs>
@@ -145,13 +168,35 @@ function Workers() {
           <Appliance teal />
         </g>
       </defs>
-      {[
-        [31, 0],
-        [0, 49],
-        [62, 49],
-      ].map(([x, y]) => (
-        <use href="#cpu" key={x} transform={`translate(${x} ${y}) scale(.53)`} />
-      ))}
+      {locations.map(([x, y], i) => {
+        const worker = frame?.workers?.[i]
+        const active =
+          worker &&
+          (frame.packets ? !!worker.jobId : frame.from === worker.name || frame.to === worker.name)
+        const offline = worker?.phase === 'Offline'
+        return (
+          <g key={x} transform={`translate(${x} ${y})`}>
+            <use
+              href="#cpu"
+              transform={`scale(${scale})`}
+              className={offline ? 'cpu-offline' : active ? 'cpu-active' : ''}
+            />
+            {worker && (
+              <g transform={`translate(${65 * scale} ${36 * scale})`}>
+                <circle
+                  r="13"
+                  fill={offline ? '#bd4147' : active ? '#6845e8' : '#0d756f'}
+                  stroke="white"
+                  strokeWidth="1.5"
+                />
+                <text y="6" fontSize="17" textAnchor="middle" fill="white" fontWeight="700">
+                  {offline ? '×' : worker.name.split(' ')[1]}
+                </text>
+              </g>
+            )}
+          </g>
+        )
+      })}
     </>
   )
 }
@@ -233,11 +278,11 @@ const art = {
     </g>
   ),
 }
-export function Illustration({ type }) {
+export function Illustration({ type, frame }) {
   const Shape = art[type]
   return (
     <svg className={'illustration ' + type} viewBox="0 0 130 130" aria-hidden="true">
-      <Shape />
+      <Shape frame={frame} />
     </svg>
   )
 }

@@ -2,8 +2,24 @@ import { randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { outbox } from './outbox.js'
 import { consumer, isolation, optimistic, election } from './concurrency.js'
+import { limiting, compareBurst } from './limiting.js'
+import { fanout } from './fanout.js'
+import { hotkeys } from './hotkeys.js'
+import { aggregation } from './aggregation.js'
+import { stampede } from './stampede.js'
 
-const labs = { outbox, consumer, isolation, optimistic, election }
+const labs = {
+  outbox,
+  consumer,
+  isolation,
+  optimistic,
+  election,
+  limiting,
+  fanout,
+  aggregation,
+  hotkeys,
+  stampede,
+}
 const config = {
   connectionString:
     process.env.LAB_DATABASE_URL || 'postgres://lab:local-lab@127.0.0.1:55439/design_labs',
@@ -25,6 +41,7 @@ export class Run {
   schema = 'lab_' + this.id.replaceAll('-', '')
   clients = new Map()
   locks = new Map()
+  offline = new Map()
   observations = []
   time = 0
   index = 0
@@ -80,7 +97,57 @@ export class Run {
     }
   }
 
-  async advance() {
+  async initialize() {
+    this.reader = await this.connect('Inspector')
+    await this.reader.query('CREATE SCHEMA ' + this.schema)
+    await this.reader.query(this.lab.ddl)
+  }
+
+  async burst({ index, ms, count }) {
+    if (
+      this.lab !== limiting ||
+      this.scenario !== 'compare' ||
+      this.busy ||
+      !this.index ||
+      index !== this.index
+    )
+      throw new LabError(409, 'The experiment changed. Reset to try again.')
+    if (
+      !Number.isSafeInteger(ms) ||
+      ms < this.time ||
+      ms > 2147483647 ||
+      !Number.isInteger(count) ||
+      count < 1 ||
+      count > 10
+    )
+      throw new LabError(400, 'Use 1–10 requests and a forward-moving clock.')
+    if (this.failed) throw new LabError(410, 'Connection closed. Reset the experiment.')
+    this.busy = true
+    this.touched = Date.now()
+    this.trace = []
+    try {
+      const result = await compareBurst(this, ms, count)
+      this.time = ms
+      return { ...result, index: ++this.index, trace: this.trace }
+    } finally {
+      this.busy = false
+    }
+  }
+
+  async advance(interruption) {
+    if (interruption) {
+      const { worker, jobId } = interruption
+      if (
+        this.busy ||
+        !this.lab.interrupt ||
+        !this.clients.has(worker) ||
+        !this.locks.has(worker) ||
+        this.locks.get(worker).id !== jobId
+      ) {
+        throw new LabError(409, 'That worker no longer holds this job.')
+      }
+      this.steps = [...this.steps.slice(0, this.index), ...this.lab.interrupt(this, worker)]
+    }
     const step = this.steps[this.index]
     if (!step || this.busy) throw new LabError(409, 'Step unavailable')
     if (this.failed) throw new LabError(410, 'A database session closed. Reset this lab.')
@@ -89,11 +156,7 @@ export class Run {
     this.trace = []
     this.frames = []
     try {
-      if (!this.index) {
-        this.reader = await this.connect('Inspector')
-        await this.reader.query('CREATE SCHEMA ' + this.schema)
-        await this.reader.query(this.lab.ddl)
-      }
+      if (!this.index) await this.initialize()
       await step.execute(this)
       const data = this.frames.length ? this.lastSnapshot : await this.lab.snapshot(this)
       return {
