@@ -1,0 +1,123 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Run } from '../server/engine.js'
+
+async function play(lab, scenario) {
+  const run = new Run(lab, scenario)
+  try {
+    const steps = []
+    for (const _ of run.steps) steps.push(await run.advance())
+    return steps
+  } finally {
+    await run.close()
+  }
+}
+
+test('committed outbox rows are locked by separate workers and published out of order', async () => {
+  const [start, first, all, , done] = await play('outbox', 'happy')
+  assert.deepEqual(
+    start.tables.Orders.map((r) => r.id),
+    start.tables.Jobs.map((r) => r.order_id),
+  )
+  assert.deepEqual(
+    first.tables.Jobs.map((r) => r.worker),
+    ['Worker 1', null, null],
+  )
+  assert.deepEqual(
+    all.tables.Jobs.map((r) => r.worker),
+    ['Worker 1', 'Worker 2', 'Worker 3'],
+  )
+  assert.deepEqual(
+    done.tables.Messages.map((m) => m.job_id),
+    [2, 3, 1],
+  )
+  assert.ok(done.tables.Jobs.every((j) => j.status === 'sent' && j.attempts === 1))
+})
+
+test('blocking claim times out, then SKIP LOCKED gets a different row', async () => {
+  const steps = await play('outbox', 'contention')
+  assert.ok(steps[2].trace.some((x) => x.command === '55P03'))
+  assert.equal(steps[3].tables.Jobs[1].worker, 'Worker 2')
+})
+
+test('rollback leaves no partial orders or jobs', async () => {
+  assert.deepEqual((await play('outbox', 'rollback')).at(-1).tables, {
+    Jobs: [],
+    Orders: [],
+    Messages: [],
+  })
+})
+
+test('retry backoff, early poll and final outcome', async () => {
+  const steps = await play('outbox', 'retry')
+  assert.equal(steps[4].tables.Jobs[0].next_retry, 't+1s')
+  assert.equal(steps[6].tables.Jobs[0].next_retry, 't+3s')
+  for (const i of [4, 6]) assert.equal(steps[i].trace.at(-1).rowCount, 0)
+  const end = steps.at(-1)
+  assert.equal(end.time, 3)
+  assert.equal(end.tables.Jobs[0].attempts, 3)
+  assert.equal(end.tables.Jobs[0].status, 'sent')
+})
+
+test('permanent failures are excluded even after time advances', async () => {
+  const end = (await play('outbox', 'dead')).at(-1)
+  assert.equal(end.tables.Jobs[0].status, 'dead')
+  assert.equal(end.tables.Messages.length, 2)
+  assert.equal(end.trace.at(-1).rowCount, 0)
+})
+
+for (const mode of ['crash', 'duplicate'])
+  test('session termination: ' + mode, async () => {
+    const steps = await play('outbox', mode)
+    const lost = steps.at(-3)
+    assert.equal(lost.trace[0].rows[0].terminated, true)
+    assert.equal(lost.tables.Jobs[0].status, 'pending')
+    assert.equal(steps.at(-2).tables.Jobs[0].worker, 'Worker 2')
+    assert.equal(
+      steps.at(-1).tables.Messages.filter((m) => m.job_id === 1).length,
+      mode === 'duplicate' ? 2 : 1,
+    )
+  })
+
+test('duplicate delivery only credits the guarded account once', async () => {
+  for (const mode of ['safe', 'naive']) {
+    const { tables } = (await play('consumer', mode)).at(-1)
+    assert.equal(tables.Deliveries.length, 2)
+    assert.equal(tables.Accounts[0].balance, mode === 'safe' ? 50 : 100)
+  }
+})
+
+test('read committed sees a new snapshot, repeatable read sees the original', async () => {
+  for (const mode of ['committed', 'repeatable']) {
+    const steps = await play('isolation', mode)
+    assert.deepEqual(
+      steps.at(-1).tables.Reads.map((r) => r.units),
+      [10, 9, mode === 'committed' ? 9 : 10, 9],
+    )
+  }
+})
+
+test('version check prevents lost updates', async () => {
+  for (const mode of ['guarded', 'unprotected']) {
+    const steps = await play('optimistic', mode)
+    assert.equal(steps[2].trace[0].rowCount, mode === 'guarded' ? 0 : 1)
+    assert.equal(steps.at(-1).tables.Inventory[0].units, mode === 'guarded' ? 8 : 9)
+  }
+})
+
+test('isolated elections release session and transaction locks', async () => {
+  const runs = await Promise.all(['commit', 'disconnect'].map((mode) => play('election', mode)))
+  for (const steps of runs) {
+    assert.equal(steps[1].tables.Locks.length, 1)
+    assert.equal(steps[2].tables.Locks.length, 0)
+    assert.deepEqual(
+      steps[3].tables.Election.map((e) => e.acquired),
+      [true, false, true],
+    )
+  }
+})
+
+test('unknown labs and scenarios rejected before connecting', () => {
+  assert.throws(() => new Run('constructor'), /Unknown lab/)
+  assert.throws(() => new Run('outbox', '__proto__'), /Unknown scenario/)
+})

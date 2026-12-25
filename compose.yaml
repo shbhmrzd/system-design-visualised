@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: local-lab
+      POSTGRES_DB: design_labs
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab -d design_labs"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      LAB_DATABASE_URL: postgres://lab:local-lab@db:5432/design_labs
+      HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:${LAB_PORT:-3000}:3000"
